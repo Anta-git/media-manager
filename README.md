@@ -5,7 +5,7 @@ Sorts large folders of images and videos by date, source, type and content. Runs
 Double-click `Start Media Sorter.bat`, then work through the tabs:
 
 1. **Set up**: scan a folder, then run AI tagging. Both can be stopped and continued.
-2. **Library**: browse and filter. Select examples of a category, such as Memes, and press Teach. Teach at least
+2. **Library**: browse and filter. Click tags in the side list to narrow the results; counts follow the current filters. Select examples of a category, such as Memes, and press Teach. Teach at least
    two categories (for example Memes and Art) with 5 or more examples each, then press Apply to all files.
 3. **Sort**: adjust the rules, make a preview, then move.
 4. **History**: undo any sort.

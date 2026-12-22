@@ -79,6 +79,14 @@ def file_tags(q):
         "SELECT t.name,ft.score FROM file_tags ft JOIN tags t ON t.id=ft.tag_id WHERE ft.file_id=? ORDER BY ft.score DESC", (int(q["id"]),))]
 
 
+def tag_counts(q):
+    """Every tag among the files matching the current filters, A to Z, with how many files have it."""
+    where, args = rules.compile_conditions(q.get("conditions", []))
+    return sorted([r[0], r[1]] for r in db.connect().execute(
+        "SELECT t.name,c.n FROM (SELECT ft.tag_id,COUNT(*) n FROM file_tags ft WHERE ft.file_id IN "
+        f"(SELECT f.id FROM files f WHERE {where}) GROUP BY ft.tag_id) c JOIN tags t ON t.id=c.tag_id", args))
+
+
 def tag_search(q):
     return [r[0] for r in db.connect().execute(
         "SELECT t.name FROM tags t JOIN file_tags ft ON ft.tag_id=t.id WHERE instr(t.name,?)>0 GROUP BY t.id "
@@ -153,7 +161,7 @@ def tag(_):
 
 API = {
     "job": lambda q: job.view() if job else None, "cancel": cancel, "stats": stats, "files": files,
-    "tags": file_tags, "tag_search": tag_search, "teach": teach, "rules": lambda q: rules.load(),
+    "tags": file_tags, "tag_search": tag_search, "tag_counts": tag_counts, "teach": teach, "rules": lambda q: rules.load(),
     "save_rules": lambda q: rules.save(q["rules"]) or {"ok": True},
     "reset_rules": lambda q: rules.save(rules.DEFAULT_RULES) or rules.load(),
     "scan": lambda q: start("Scan", scanner.scan, str(q["path"]).strip().strip('"')), "tag": tag,
@@ -236,7 +244,11 @@ class Handler(BaseHTTPRequestHandler):
         if not out.exists():
             with thumbs:
                 media.thumbnail(row["path"], row["kind"], row["duration"], out)
-        self.send(200, out.read_bytes(), "image/jpeg", Cache_Control="private, max-age=86400")
+        # Always revalidate: file numbers are reused if the library is rebuilt.
+        tag = f'"{row["mtime_ns"]}-{row["size"]}"'
+        if self.headers.get("If-None-Match") == tag:
+            return self.send(304, ETag=tag, Cache_Control="private, no-cache")
+        self.send(200, out.read_bytes(), "image/jpeg", ETag=tag, Cache_Control="private, no-cache")
 
     def media(self, path):
         """Serve the original, with range support so videos can seek."""

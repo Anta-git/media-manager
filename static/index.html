@@ -26,6 +26,12 @@ progress{width:100%;height:6px;accent-color:var(--accent);display:block;margin-t
 .tile span{position:absolute;left:6px;bottom:6px;background:#000b;color:#fff;font-size:12px;padding:1px 6px;border-radius:4px}
 .tile span.cat{left:auto;right:6px}
 .blur img,.blur video{filter:blur(22px)}.blur .tile:hover img{filter:blur(8px)}
+.lib{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}.lib.min{grid-template-columns:minmax(0,1fr)}.lib .grid{margin-top:0}
+.tagpane{position:sticky;top:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}.tagpane input{width:100%;margin:8px 0}
+.taglist{max-height:calc(100vh - 190px);min-height:160px;overflow-y:auto}
+.taglist button{display:flex;gap:8px;width:100%;border:0;background:none;text-align:left;min-height:28px;padding:3px 8px;font-size:14px;content-visibility:auto;contain-intrinsic-size:auto 28px}
+.taglist button span:first-child{flex:1;overflow-wrap:anywhere}.taglist button span:last-child{color:var(--dim);font-variant-numeric:tabular-nums}
+.taglist button:hover{background:var(--bg)}.taglist button[aria-pressed=true]{background:var(--accent);color:var(--on);font-weight:600}.taglist button[aria-pressed=true] span:last-child{color:inherit}
 .bar{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-top:16px}
 .rule{border-top:1px solid var(--line);padding:14px 0}.cond{margin:8px 0 0 28px}
 .group{display:grid;grid-template-columns:minmax(200px,1fr) auto minmax(0,2fr);gap:16px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
@@ -36,7 +42,7 @@ dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);c
 .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}.tags button{font-size:13px;padding:1px 8px;min-height:26px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:12px 0}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
 table{border-collapse:collapse}td{padding:2px 16px 2px 0;font-variant-numeric:tabular-nums}.cols{display:flex;gap:40px;flex-wrap:wrap}
-@media(max-width:800px){.view,.group{grid-template-columns:1fr}main{padding:16px}}
+@media(max-width:800px){.view,.group,.lib{grid-template-columns:minmax(0,1fr)}.tagpane{position:static}.taglist{max-height:260px}main{padding:16px}}
 </style></head><body>
 <header><h1>Media Sorter</h1><nav id="nav"></nav><label class="ck"><input type="checkbox" id="blur">Blur pictures</label></header>
 <div id="job" hidden role="status"><div class="row"><span class="grow" id="jobtext"></span><button id="stop">Stop</button></div><progress id="jobbar"></progress></div>
@@ -81,19 +87,31 @@ function condRow(c,remove,change=()=>{}){const v=h("input",{class:"grow","aria-l
  v.oninput=async()=>{c.value=v.value;if(c.field!=="tag")return;const cut=v.value.lastIndexOf(",")+1,head=v.value.slice(0,cut),t=v.value.slice(cut).trim();if(t.length<2)return;const r=await api("tag_search",{text:t}).catch(()=>[]);$("#taglist").replaceChildren(...r.map(x=>h("option",{value:head+(head?" ":"")+x})))};
  ops();return h("div",{class:"row cond"},f,o,v,h("button",{onclick:remove,"aria-label":"Remove condition"},"Remove"))}
 
+const tagLabel=t=>/[a-z0-9]{2}/.test(t)?t.replaceAll("_"," "):t;   // keep emoticons such as >_< intact
+let tagFind="",tagScroll=0,tagCache={};
+function tagPane(live,version){const list=h("div",{class:"taglist"}),head=h("h3",{},"Tags"),find=h("input",{type:"search",placeholder:"Find a tag","aria-label":"Find a tag"});find.value=tagFind;
+ const key=JSON.stringify([live,version]),is=t=>filter.findIndex(c=>c.field==="tag"&&c.op==="is"&&c.value===t);
+ const draw=()=>{const want=tagFind.trim().toLowerCase().replaceAll(" ","_"),show=tagCache.tags.filter(t=>t[0].includes(want));head.textContent=`Tags (${n(show.length)})`;
+  list.replaceChildren(...show.map(([t,c])=>h("button",{"aria-pressed":String(is(t)>=0),onclick:()=>{const i=is(t);i>=0?filter.splice(i,1):filter.push({field:"tag",op:"is",value:t});offset=0;picked.clear();render()}},h("span",{},tagLabel(t)),h("span",{},n(c)))));
+  if(!show.length)list.append(h("p",{class:"dim"},tagCache.tags.length?"No tags match.":"No tags yet. Run Tag with AI in Set up."))};
+ find.oninput=()=>{tagFind=find.value;tagScroll=0;if(tagCache.key===key)draw()};list.onscroll=()=>{if(list.isConnected)tagScroll=list.scrollTop};
+ const settle=()=>requestAnimationFrame(()=>{list.scrollTop=tagScroll});
+ if(tagCache.key===key){draw();settle()}else{list.append(h("p",{class:"dim"},"Counting tags"));api("tag_counts",{conditions:live}).then(tags=>{if(tagPane.want!==key)return;tagCache={key,tags};draw();settle()}).catch(e=>list.replaceChildren(h("p",{class:"bad"},e.message)))}
+ tagPane.want=key;return h("aside",{class:"tagpane","aria-label":"Tags"},head,find,list)}
 async function library(m){const live=filter.filter(c=>c.value),s=await api("stats"),r=await api("files",{conditions:live,sort,offset});shown=r.files;
  $("#cats").replaceChildren(...[...new Set(["Memes","Art",...s.taught.map(t=>t[0])])].map(c=>h("option",{value:c})));
- const again=()=>{offset=0;picked.clear();render()};
- m.append(h("div",{class:"row"},h("h2",{class:"grow"},`${n(r.total)} ${r.total===1?"file":"files"}`),h("label",{class:"row"},"Order",h("select",{onchange:e=>{sort=e.target.value;offset=0;render()}},["newest","oldest","largest","least sure","name"].map(x=>h("option",{selected:x===sort},x)))),h("button",{onclick:()=>{filter.push({field:"tag",op:"is",value:""});render()}},"Add filter")),
+ const again=()=>{offset=0;picked.clear();render()},open=localStorage.tags!=="0";
+ m.append(h("div",{class:"row"},h("h2",{class:"grow"},`${n(r.total)} ${r.total===1?"file":"files"}`),h("label",{class:"row"},"Order",h("select",{onchange:e=>{sort=e.target.value;offset=0;render()}},["newest","oldest","largest","least sure","name"].map(x=>h("option",{selected:x===sort},x)))),h("button",{onclick:()=>{filter.push({field:"tag",op:"is",value:""});render()}},"Add filter"),h("button",{"aria-expanded":String(open),onclick:()=>{localStorage.tags=open?"0":"1";render()}},open?"Hide tags":"Show tags")),
   ...filter.map((c,i)=>condRow(c,()=>{filter.splice(i,1);again()},again)));
- if(!r.total)return m.append(h("p",{class:"dim"},live.length?"No files match these filters.":"Nothing here yet. Scan a folder in Set up."));
+ const body=h("div"),pane=open&&s.total?tagPane(live,[r.total,s.tagged]):null;m.append(h("div",{class:"lib"+(pane?"":" min")},...(pane?[pane]:[]),body));
+ if(!r.total)return body.append(h("p",{class:"dim"},live.length?"No files match these filters.":"Nothing here yet. Scan a folder in Set up."));
  const count=h("span",{class:"grow"}),sync=()=>{count.textContent=picked.size?`${n(picked.size)} selected`:"Ctrl+click or Shift+click pictures to select them, then teach a category."};let last=null;
  const tiles=r.files.map((f,i)=>{const b=h("button",{class:"tile"+(picked.has(f.id)?" sel":""),title:f.name,"aria-label":f.name},f.error?h("span",{},"Unreadable"):h("img",{loading:"lazy",src:"/thumb/"+f.id,alt:""}),f.kind!=="image"&&!f.error&&h("span",{},f.kind==="video"?dur(f.duration):"GIF"),f.category&&h("span",{class:"cat"},f.category+(f.taught?" ✓":"")));
   b.onclick=e=>{if(!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!picked.size)return view(i);if(e.shiftKey&&last!=null){for(let k=Math.min(i,last);k<=Math.max(i,last);k++){picked.add(r.files[k].id);tiles[k].classList.add("sel")}}else{picked.has(f.id)?picked.delete(f.id):picked.add(f.id);b.classList.toggle("sel")}last=i;sync()};return b});
- m.append(h("div",{class:"grid"},tiles));
+ body.append(h("div",{class:"grid"},tiles));
  const cat=h("input",{list:"cats",placeholder:"Category, such as Memes","aria-label":"Category"});
  const teach=v=>act(async()=>{const c=v===null?null:cat.value.trim();if(!picked.size)throw Error("Select some pictures first");if(v!==null&&!c)throw Error("Type a category name");await api("teach",{ids:[...picked],category:c});picked.clear();render()});
- m.append(h("div",{class:"bar row"},count,cat,h("button",{class:"go",onclick:teach()},"Teach"),h("button",{onclick:teach(null)},"Clear category"),h("button",{onclick:run("learn")},"Apply to all files"),h("button",{onclick:()=>{picked.clear();render()}},"Deselect"),
+ body.append(h("div",{class:"bar row"},count,cat,h("button",{class:"go",onclick:teach()},"Teach"),h("button",{onclick:teach(null)},"Clear category"),h("button",{onclick:run("learn")},"Apply to all files"),h("button",{onclick:()=>{picked.clear();render()}},"Deselect"),
   h("button",{disabled:!offset,onclick:()=>{offset-=120;render();scrollTo(0,0)}},"Previous"),h("span",{class:"dim"},`${n(offset+1)} to ${n(offset+shown.length)}`),h("button",{disabled:offset+120>=r.total,onclick:()=>{offset+=120;render();scrollTo(0,0)}},"Next")));sync()}
 const dur=d=>d==null?"Video":`${Math.floor(d/60)}:${String(Math.floor(d%60)).padStart(2,"0")}`;
 async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("div",{class:"tags"});
@@ -102,7 +120,7 @@ async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("d
  d.replaceChildren(h("div",{class:"row"},h("h3",{class:"grow",style:"overflow-wrap:anywhere"},f.name),h("button",{disabled:!i,onclick:()=>view(i-1)},"Previous"),h("button",{disabled:i>=shown.length-1,onclick:()=>view(i+1)},"Next"),h("button",{onclick:act(()=>api("reveal",{id:f.id}))},"Show in Explorer"),h("button",{onclick:()=>d.close()},"Close")),
   h("div",{class:"view",style:"margin-top:12px"},h("div",{},pic),h("div",{},h("dl",{},info.flatMap(([k,v])=>[h("dt",{},k),h("dd",{},String(v))])),tags)));
  d.onkeydown=e=>{if(e.target.tagName!=="VIDEO"){if(e.key==="ArrowLeft"&&i)view(i-1);if(e.key==="ArrowRight")view(i+1)}};if(!d.open)d.showModal();
- const t=await api("tags",{id:f.id}).catch(()=>[]);tags.append(...t.map(x=>h("button",{title:`${Math.round(x.score*100)}% sure`,onclick:()=>{d.close();filter=[{field:"tag",op:"is",value:x.name}];offset=0;go("Library")}},x.name.replaceAll("_"," "))))}
+ const t=await api("tags",{id:f.id}).catch(()=>[]);tags.append(...t.map(x=>h("button",{title:`${Math.round(x.score*100)}% sure`,onclick:()=>{d.close();filter=[{field:"tag",op:"is",value:x.name}];offset=0;go("Library")}},tagLabel(x.name))))}
 $("#dlg").onclose=()=>$("#dlg").replaceChildren();
 
 async function sorting(m){let rs=await api("rules"),dirty=false;const p=await api("plan"),[inp,br]=pathInput("dest","D:\\Sorted");

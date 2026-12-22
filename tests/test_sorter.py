@@ -255,6 +255,14 @@ class Tagging(Base):
         server.teach({"ids": [r[f"m{i}.png"]["id"] for i in range(5)], "category": "Memes"})
         server.teach({"ids": [r[f"a{i}.png"]["id"] for i in range(5)], "category": "Art"})
         self.do(tagger.learn)
+        meme = {"field": "tag", "op": "is", "value": "meme"}
+        self.assertEqual(server.tag_counts({}), [["1girl", 12], ["meme", 12], ["some/one:x", 12]])
+        self.assertEqual(server.tag_counts({"conditions": [meme]}), [["meme", 12]])
+        with db.connect() as con:
+            con.execute("UPDATE files SET missing=1 WHERE name='m0.png'")
+        self.assertEqual(server.tag_counts({"conditions": [meme]}), [["meme", 11]])
+        with db.connect() as con:
+            con.execute("UPDATE files SET missing=0")
         cats = {x["name"]: x["category"] for x in self.rows() if not x["error"]}
         self.assertTrue(all(c == ("Memes" if n[0] == "m" else "Art") for n, c in cats.items()), cats)
         self.plan(rules.DEFAULT_RULES)
@@ -290,6 +298,11 @@ class Web(Base):
         r, d = self.req("POST", "/api/files", {"conditions": [{"field": "kind", "op": "is", "value": "image"}]}, **{"X-Token": server.TOKEN})
         self.assertEqual((r.status, json.loads(d)["total"]), (200, 1))
         self.assertEqual(self.req("GET", f"/thumb/{i}")[1][:2], b"\xff\xd8")
+        tag = self.req("GET", f"/thumb/{i}")[0].headers["ETag"]
+        self.assertEqual(self.req("GET", f"/thumb/{i}", **{"If-None-Match": tag})[0].status, 304)
+        with db.connect() as con:
+            con.execute("UPDATE files SET mtime_ns=mtime_ns+1")
+        self.assertEqual(self.req("GET", f"/thumb/{i}", **{"If-None-Match": tag})[0].status, 200)
         r, d = self.req("GET", f"/media/{i}", Range="bytes=2-5")
         self.assertEqual((r.status, d), (206, p.read_bytes()[2:6]))
         self.assertEqual(self.req("GET", f"/media/{i}", **{"Sec-Fetch-Site": "cross-site"})[0].status, 404)
