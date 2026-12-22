@@ -1,0 +1,300 @@
+import base64, http.client, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+TMP = Path(tempfile.mkdtemp(prefix="media-sorter-test-"))
+os.environ["MEDIA_SORTER_DATA"] = str(TMP / "data")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import numpy as np
+from PIL import Image
+from sorter import db, media, mover, rules, scanner, server, sources, tagger
+
+
+def tearDownModule():
+    db.close()
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+def twitter_name(when):
+    n = (int(when.timestamp() * 1000) - sources.TWITTER_EPOCH_MS) << 22 | 5 << 12 | 3
+    return base64.urlsafe_b64encode(n.to_bytes(8, "big") + b"abc").decode()[:15]
+
+
+class FakeModel:
+    """Red pictures are memes, blue ones explicit art of a character."""
+    names = ["general", "sensitive", "questionable", "explicit", "meme", "1girl", "some/one:x"]
+    cat = np.array([9, 9, 9, 9, 0, 0, 4])
+
+    def __call__(self, x):
+        p, e = np.zeros((len(x), 7), np.float32), np.zeros((len(x), 8), np.float32)
+        for i, a in enumerate(x.astype(np.float32)):
+            red = a[2].mean() > a[0].mean()       # channels are BGR
+            p[i, [0, 4] if red else [3, 5, 6]] = 0.95
+            e[i, 0 if red else 1] = 1
+            e[i, 2:] = np.random.default_rng(int(abs(a.sum()))).normal(0, 0.05, 6)
+        return p, e
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        db.close()
+        shutil.rmtree(TMP / "data", ignore_errors=True)
+        db.init()
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.src, self.out = self.dir / "in", self.dir / "out"
+        self.src.mkdir()
+
+    def pic(self, name, color="red", fmt=None, folder=None, **kw):
+        p = (folder or self.src) / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 48), color).save(p, fmt, **kw)
+        return p
+
+    def do(self, fn, *a):
+        j = server.Job("t")
+        j.result = fn(*a, j)
+        return j
+
+    def rows(self, sql="SELECT * FROM files ORDER BY path"):
+        return db.connect().execute(sql).fetchall()
+
+    def snapshot(self, root):
+        return {str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*") if p.is_file()}
+
+    def plan(self, rs):
+        self.do(mover.make_plan, str(self.out), rs)
+        return self.rows("SELECT MAX(id) FROM batches")[0][0]
+
+
+ALL = [{"name": "all", "folder": "{source}/{year}", "conditions": [{"field": "width", "op": "at least", "value": "1"}]}]
+
+
+class Names(unittest.TestCase):
+    def test_known_formats(self):
+        when = datetime(2021, 6, 15, 12)
+        ms = int(when.timestamp() * 1000)
+        t = twitter_name(when)
+        tweet = str((ms - sources.TWITTER_EPOCH_MS) << 22)
+        for name in (f"{t}.jpg", f"{t}.jpg_large", f"{t} (1).png", f"{t}-orig.jpg", f"{t}_large.jpg", f"{tweet}_1.jpg", f"user-{tweet}.mp4"):
+            self.assertEqual(sources.identify(name), ("Twitter", when), name)
+        for name in (f"{ms}.jpg", f"{ms}000.webm", f"{ms}s.jpg", f"{ms} - Copy.png"):
+            self.assertEqual(sources.identify(name), ("4chan", when), name)
+
+    def test_real_twitter_key(self):
+        # A media key in the form Twitter really issues: early 2020.
+        s, d = sources.identify("EPUpPmWU8AAvYqk.jpg")
+        self.assertEqual((s, d.year), ("Twitter", 2020))
+
+    def test_no_false_positives(self):
+        for name in ("holiday-picture.jpg", "MyBirthdayParty.png", "abcdefghijklmno.jpg", "9999999999999.jpg", "123.jpg", "", "20211399.jpg", "a" * 300):
+            self.assertIsNone(sources.identify(name)[0], name)
+
+    def test_other(self):
+        self.assertEqual(sources.identify("12345678_p0.png")[0], "Pixiv")
+        self.assertEqual(sources.identify("Screenshot 2023-04-05 101112.png"), ("Screenshot", datetime(2023, 4, 5)))
+
+
+class Scan(Base):
+    def test_scan_formats_and_resume(self):
+        for n, f in (("a.jpg", None), ("b.png", None), ("c.webp", None), ("d.avif", None), ("e.jpg_large", "JPEG"), ("f.jpg", "PNG"), ("ünï 猫.png", None)):
+            self.pic(n, fmt=f)
+        Image.new("RGB", (32, 32), "red").save(self.src / "g.gif", save_all=True, append_images=[Image.new("RGB", (32, 32), "blue")])
+        (self.src / "broken.jpg").write_bytes(b"not an image")
+        (self.src / "notes.txt").write_text("x")
+        ex = Image.Exif(); ex[0x010F] = "Canon"; ex[0x0110] = "R5"; ex[0x0112] = 6
+        ex.get_ifd(0x8769)[0x9003] = "2019:02:03 04:05:06"
+        self.pic("photo.jpg", exif=ex)
+        before = self.snapshot(self.src)
+        j = self.do(scanner.scan, str(self.src))
+        self.assertEqual((j.done, j.errors), (10, 1))
+        self.assertEqual(self.snapshot(self.src), before)
+        r = {x["name"]: x for x in self.rows()}
+        self.assertEqual(r["g.gif"]["kind"], "animation")
+        self.assertEqual((r["photo.jpg"]["width"], r["photo.jpg"]["taken"], r["photo.jpg"]["camera"], r["photo.jpg"]["source"]),
+                         (48, "2019-02-03 04:05:06", "Canon R5", "Camera"))
+        self.assertIsNotNone(r["broken.jpg"]["error"])
+        self.assertEqual(self.do(scanner.scan, str(self.src)).done, 0)
+        (self.src / "a.jpg").unlink()
+        self.do(scanner.scan, str(self.src))
+        self.assertEqual(self.rows("SELECT name FROM files WHERE missing=1")[0][0], "a.jpg")
+
+    def test_sibling_folder_not_marked_missing(self):
+        self.pic("x.png", folder=self.dir / "in2")
+        self.do(scanner.scan, str(self.dir / "in2"))
+        self.do(scanner.scan, str(self.src))
+        self.assertEqual(self.rows()[0]["missing"], 0)
+
+    def test_video(self):
+        v = self.src / "clip.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x120:d=4:r=10", "-pix_fmt", "yuv420p", str(v)], check=True)
+        self.do(scanner.scan, str(self.src))
+        r = self.rows()[0]
+        self.assertEqual((r["kind"], r["width"], round(r["duration"])), ("video", 160, 4))
+        self.assertEqual(len(media.frames(str(v), "video", r["duration"])), 4)
+        media.thumbnail(str(v), "video", 4, self.dir / "t.jpg")
+        self.assertTrue((self.dir / "t.jpg").exists())
+
+
+class Rules(Base):
+    def test_bad_rules_rejected(self):
+        for c, folder in (({"field": "size", "op": "is", "value": "1"}, "x"), ({"field": "year", "op": "is", "value": "abc"}, "x"),
+                          ({"field": "tag", "op": "is", "value": ""}, "x"), ({"field": "kind", "op": "is", "value": "image"}, "{nope}"),
+                          ({"field": "kind", "op": "is", "value": "image"}, "../..")):
+            with self.assertRaises(ValueError):
+                rules.validate([{"name": "r", "folder": folder, "conditions": [c]}])
+        rules.validate(rules.DEFAULT_RULES)
+
+    @unittest.skipUnless((db.MODEL_DIR / "selected_tags.csv").exists(), "model not downloaded")
+    def test_default_rules_use_tags_the_model_knows(self):
+        import csv
+        with open(db.MODEL_DIR / "selected_tags.csv", encoding="utf-8") as f:
+            known = {r["name"].lower() for r in csv.DictReader(f)}
+        used = {t.strip() for r in rules.DEFAULT_RULES for c in r["conditions"] if c["field"] == "tag" for t in c["value"].split(",")}
+        self.assertEqual(used - known, set())
+
+    def test_folder_names_are_safe(self):
+        row = {"taken": "2020-01-02", "source": "x", "kind": "image", "ext": "png", "rating": None, "category": "../../evil", "camera": "CON",
+               "character": "a/b:c_(d)?.", "width": 1, "height": 2}
+        self.assertEqual(rules.folder_for("{category}/{character}/{camera}/{rating}/{orientation}/{month}", row),
+                         ["evil", "abc (d)", "_CON", "Unknown", "portrait", "2020-01"])
+
+
+class Move(Base):
+    def test_move_undo_roundtrip_with_collisions(self):
+        self.pic("same.png", "red", folder=self.src / "a"); self.pic("same.png", "blue", folder=self.src / "b")
+        self.pic("same.png", "green", folder=self.out / "Unknown" / str(datetime.now().year))
+        before, theirs = self.snapshot(self.src), self.snapshot(self.out)
+        self.do(scanner.scan, str(self.src))
+        b = self.plan(ALL)
+        self.assertEqual(self.snapshot(self.src), before)
+        self.assertEqual(self.do(mover.apply, b).errors, 0)
+        self.assertEqual(self.snapshot(self.src), {})
+        self.assertEqual(sorted(Path(p).name for p in self.snapshot(self.out)), ["same (2).png", "same (3).png", "same.png"])
+        self.assertEqual(self.do(scanner.scan, str(self.out)).done, 1)      # moved files are recognised
+        with self.assertRaises(ValueError):
+            self.do(mover.apply, b)
+        self.do(mover.undo, b)
+        self.assertEqual(self.snapshot(self.src), before)
+        self.assertEqual(self.snapshot(self.out), theirs)
+
+    def test_changed_file_and_late_collision_are_skipped(self):
+        a, c = self.pic("a.png"), self.pic("c.png")
+        self.do(scanner.scan, str(self.src))
+        b = self.plan(ALL)
+        a.write_bytes(b"edited since")
+        dst = Path(self.rows("SELECT dst FROM moves WHERE src LIKE '%c.png'")[0][0])
+        dst.parent.mkdir(parents=True); dst.write_bytes(b"precious")
+        self.assertEqual(self.do(mover.apply, b).errors, 2)
+        self.assertEqual((a.read_bytes(), dst.read_bytes(), c.exists()), (b"edited since", b"precious", True))
+
+    def test_undo_never_overwrites(self):
+        a = self.pic("a.png")
+        self.do(scanner.scan, str(self.src)); b = self.plan(ALL); self.do(mover.apply, b)
+        a.write_bytes(b"new file")
+        self.assertEqual(self.do(mover.undo, b).errors, 1)
+        self.assertEqual(a.read_bytes(), b"new file")
+        a.unlink()
+        self.assertEqual(self.do(mover.undo, b).errors, 0)
+        self.assertTrue(a.exists())
+
+    def test_cross_drive_copy_is_verified(self):
+        a = self.pic("a.png"); data = a.read_bytes()
+        with mock.patch.object(mover, "_same_drive", return_value=False):
+            with mock.patch.object(mover, "_sha", side_effect=[b"1", b"2"]), self.assertRaises(OSError):
+                mover.transfer(str(a), str(self.out / "a.png"))
+            self.assertEqual((a.read_bytes(), list(self.out.iterdir())), (data, []))
+            mover.transfer(str(a), str(self.out / "a.png"))
+        self.assertEqual((a.exists(), (self.out / "a.png").read_bytes()), (False, data))
+
+    def test_crash_recovery(self):
+        a, c = self.pic("a.png"), self.pic("c.png")
+        self.do(scanner.scan, str(self.src)); b = self.plan(ALL)
+        con = db.connect()
+        with con:
+            con.execute("UPDATE moves SET status='moving'"); con.execute("UPDATE batches SET status='applied'")
+        dst = self.rows("SELECT dst FROM moves WHERE src LIKE '%a.png'")[0][0]
+        mover.transfer(str(a), dst)              # moved, but the journal never heard
+        mover.recover()
+        self.assertEqual([r[0] for r in self.rows("SELECT status FROM moves ORDER BY src")], ["done", "failed"])
+        self.do(mover.undo, b)
+        self.assertTrue(a.exists() and c.exists())
+
+    def test_long_paths(self):
+        self.pic("n" * 100 + ".png")
+        self.do(scanner.scan, str(self.src))
+        b = self.plan([{**ALL[0], "folder": "/".join(["d" * 70] * 3)}])
+        self.assertEqual(self.do(mover.apply, b).errors, 0)
+        self.assertEqual(self.do(mover.undo, b).errors, 0)
+
+    def test_stop_midway_then_undo(self):
+        for i in range(6): self.pic(f"{i}.png")
+        before = self.snapshot(self.src)
+        self.do(scanner.scan, str(self.src)); b = self.plan(ALL)
+        j, real = server.Job("t"), mover.transfer
+        def stop_after(*a):
+            real(*a); j.cancelled = j.done >= 2
+        with mock.patch.object(mover, "transfer", stop_after): mover.apply(b, j)
+        self.assertEqual(j.done, 3)
+        self.do(mover.undo, b)
+        self.assertEqual(self.snapshot(self.src), before)
+
+
+class Tagging(Base):
+    def test_tag_teach_and_default_rules(self):
+        for i in range(12):
+            self.pic(f"m{i}.png", (200 + i, 0, 0)); self.pic(f"a{i}.png", (0, 0, 200 + i))
+        (self.src / "t.png").write_bytes((self.src / "m0.png").read_bytes()[:60])   # header fine, data cut off
+        self.do(scanner.scan, str(self.src))
+        j = server.Job("t")
+        tagger.run(j, FakeModel)
+        self.assertEqual([x["name"] for x in self.rows() if x["error"]], ["t.png"])
+        self.assertEqual(sum(x["tagged"] for x in self.rows()), 24)
+        r = {x["name"]: x for x in self.rows()}
+        self.assertEqual((r["a0.png"]["rating"], r["a0.png"]["character"], r["m0.png"]["rating"]), ("explicit", "some/one:x", "general"))
+        server.teach({"ids": [r[f"m{i}.png"]["id"] for i in range(5)], "category": "Memes"})
+        server.teach({"ids": [r[f"a{i}.png"]["id"] for i in range(5)], "category": "Art"})
+        self.do(tagger.learn)
+        cats = {x["name"]: x["category"] for x in self.rows() if not x["error"]}
+        self.assertTrue(all(c == ("Memes" if n[0] == "m" else "Art") for n, c in cats.items()), cats)
+        self.plan(rules.DEFAULT_RULES)
+        self.assertEqual({str(Path(x["dst"]).parent.parent.relative_to(self.out)) for x in self.rows("SELECT dst FROM moves")},
+                         {"Memes", os.path.join("Art NSFW", "someonex")})
+
+
+class Web(Base):
+    def setUp(self):
+        super().setUp()
+        self.srv = server.Server(("127.0.0.1", 0), server.Handler)
+        self.port = self.srv.server_port
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close()
+
+    def req(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        c.request(method, path, json.dumps(body or {}) if method == "POST" else None, headers)
+        r = c.getresponse(); data = r.read(); c.close()
+        return r, data
+
+    def test_other_sites_are_refused(self):
+        self.assertEqual(self.req("POST", "/api/stats")[0].status, 403)
+        self.assertEqual(self.req("POST", "/api/stats", **{"X-Token": server.TOKEN, "Host": "evil.example"})[0].status, 403)
+        self.assertEqual(self.req("GET", "/", Host="evil.example")[0].status, 403)
+
+    def test_api_and_ranges(self):
+        p = self.pic("a.png")
+        self.do(scanner.scan, str(self.src))
+        i = self.rows()[0]["id"]
+        r, d = self.req("POST", "/api/files", {"conditions": [{"field": "kind", "op": "is", "value": "image"}]}, **{"X-Token": server.TOKEN})
+        self.assertEqual((r.status, json.loads(d)["total"]), (200, 1))
+        self.assertEqual(self.req("GET", f"/thumb/{i}")[1][:2], b"\xff\xd8")
+        r, d = self.req("GET", f"/media/{i}", Range="bytes=2-5")
+        self.assertEqual((r.status, d), (206, p.read_bytes()[2:6]))
+        self.assertEqual(self.req("GET", f"/media/{i}", **{"Sec-Fetch-Site": "cross-site"})[0].status, 404)
+        self.assertEqual(self.req("GET", "/media/999")[0].status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

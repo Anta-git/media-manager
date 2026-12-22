@@ -1,0 +1,9 @@
+# Your library index, move history and thumbnails: private, never commit
+/data/
+# Downloaded AI model (1.26 GB)
+/models/
+__pycache__/
+*.pyc
+*.db
+*.db-*
+.claude/

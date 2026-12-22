@@ -1,0 +1,26 @@
+# Media Sorter
+
+Sorts large folders of images and videos by date, source, type and content. Runs entirely on this PC.
+
+Double-click `Start Media Sorter.bat`, then work through the tabs:
+
+1. **Set up**: scan a folder, then run AI tagging. Both can be stopped and continued.
+2. **Library**: browse and filter. Select examples of a category, such as Memes, and press Teach. Teach at least
+   two categories (for example Memes and Art) with 5 or more examples each, then press Apply to all files.
+3. **Sort**: adjust the rules, make a preview, then move.
+4. **History**: undo any sort.
+
+## Good to know
+
+- Nothing moves until you approve a preview. Files are never overwritten or deleted. Name clashes get ` (2)` added.
+- Moves to another drive are copied and checksum-verified before the original is removed.
+- Dates come from photo metadata, then the ID in Twitter and 4chan filenames, then video metadata, then the
+  file's modified date. Filename dates are when the file was posted.
+- `data/` holds the index, move history and thumbnails. Deleting it loses the ability to undo.
+- It uses ComfyUI's Python (`../ComfyUI/.venv`) without changing it. If you move either folder, edit `PY` in the
+  .bat file. Any Python 3.11+ with torch, timm, safetensors, numpy and Pillow 11.3+ works. ffmpeg must be on PATH.
+- The AI is SmilingWolf's wd-eva02-large-tagger-v3 (Apache 2.0). Close ComfyUI while tagging to free graphics memory.
+
+## Tests
+
+    ..\ComfyUI\.venv\Scripts\python.exe -m unittest discover tests
