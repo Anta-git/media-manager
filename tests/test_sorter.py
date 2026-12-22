@@ -7,8 +7,8 @@ TMP = Path(tempfile.mkdtemp(prefix="media-sorter-test-"))
 os.environ["MEDIA_SORTER_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
-from PIL import Image
-from sorter import db, media, mover, rules, scanner, server, sources, tagger
+from PIL import Image, ImageDraw
+from sorter import db, dupes, media, mover, rules, scanner, server, sources, tagger
 
 
 def tearDownModule():
@@ -268,6 +268,114 @@ class Tagging(Base):
         self.plan(rules.DEFAULT_RULES)
         self.assertEqual({str(Path(x["dst"]).parent.parent.relative_to(self.out)) for x in self.rows("SELECT dst FROM moves")},
                          {"Memes", os.path.join("Art NSFW", "someonex")})
+
+
+class Dupes(Base):
+    def drawing(self, seed=1):
+        r = np.random.default_rng(seed)
+        im = Image.new("RGB", (900, 1200), tuple(int(v) for v in r.integers(120, 255, 3)))
+        d = ImageDraw.Draw(im)
+        for x, y, s, *c in r.integers((0, 0, 40, 0, 0, 0), (900, 1200, 250, 255, 255, 255), (30, 6)).tolist():
+            d.ellipse((x - s, y - s, x + s, y + s), fill=tuple(c), outline="black", width=5)
+        return im
+
+    def save(self, im, name, **kw):
+        p = self.src / name
+        p.parent.mkdir(exist_ok=True, parents=True)
+        im.save(p, **kw)
+        return p
+
+    def find(self):
+        self.do(scanner.scan, str(self.src))
+        self.do(dupes.find)
+        out = {}
+        for r in self.rows("SELECT d.*,f.name FROM dupes d JOIN files f ON f.id=d.file_id ORDER BY f.name"):
+            out.setdefault(r["group_id"], [set(), None])[0].add(r["name"])
+            if r["keep"]:
+                out[r["group_id"]][1] = r["name"]
+        return sorted((sorted(g), k) for g, k in out.values())
+
+    def test_copies_grouped_and_best_kept(self):
+        im = self.drawing()
+        a = self.save(im, "orig.png")
+        shutil.copy(a, self.src / "same.png")
+        self.save(im, "quality.jpg", quality=70)
+        self.save(im.resize((540, 720), Image.LANCZOS), "small.jpg", quality=85)
+        self.save(im.resize((630, 840), Image.BICUBIC), "medium.webp", quality=85)
+        self.save(self.drawing(2), "other.png")
+        self.assertEqual(self.find(), [(["medium.webp", "orig.png", "quality.jpg", "same.png", "small.jpg"], "orig.png")])
+
+    def test_slight_changes_are_never_matched(self):
+        im = self.drawing()
+        self.save(im, "a.png")
+        def edited(name, draw, **kw):
+            x = im.copy(); draw(x, ImageDraw.Draw(x)); self.save(x, name, **kw)
+            self.save(x.resize((600, 800), Image.LANCZOS), "small-" + name.split(".")[0] + ".jpg", quality=85)
+        edited("mole.png", lambda x, d: d.ellipse((400, 500, 409, 509), fill="black", outline="white"))
+        edited("text.jpg", lambda x, d: d.text((300, 900), "@artist", fill="red", font_size=22), quality=85)
+        edited("tint.png", lambda x, d: x.paste(Image.blend(x.crop((200, 200, 400, 400)), Image.new("RGB", (200, 200), "red"), .15), (200, 200)))
+        edited("mirror.png", lambda x, d: x.paste(x.transpose(Image.FLIP_LEFT_RIGHT)))
+        self.save(im.crop((0, 0, 900, 1180)), "crop.png")
+        self.save(im.convert("L"), "grey.png")
+        cut = im.convert("RGBA"); cut.putalpha(Image.new("L", im.size, 255)); cut.paste((255, 255, 255, 0), (0, 0, 60, 60)); self.save(cut, "transparent.png")
+        for g, _ in self.find():        # each edit may only match its own smaller copy
+            self.assertEqual(len({n.replace("small-", "").split(".")[0] for n in g}), 1, g)
+            self.assertEqual(len(g), 2, g)
+
+    def test_animations_need_identical_files(self):
+        a, b, c = (self.drawing(i).resize((90, 120)) for i in (1, 2, 3))
+        a.save(self.src / "1.gif", save_all=True, append_images=[b])
+        a.save(self.src / "2.gif", save_all=True, append_images=[c])
+        a.save(self.src / "still.png")
+        shutil.copy(self.src / "1.gif", self.src / "3.gif")
+        self.assertEqual([g for g, _ in self.find()], [["1.gif", "3.gif"]])
+
+    def test_flat_and_high_depth_pictures(self):
+        for n, v in (("w1", 255), ("w2", 249), ("w3", 243)):
+            Image.new("RGB", (400, 400), (v,) * 3).save(self.src / f"{n}.png")
+        for n, v in (("d1", 40000), ("d2", 50000)):
+            Image.fromarray(np.full((400, 400), v, np.uint16)).save(self.src / f"{n}.png")
+        self.assertEqual(self.find(), [])
+
+    def test_chains_are_not_trusted(self):
+        rows = [{"id": i, "width": 9 - i, "height": 9, "size": 1, "source": "x", "taken": "", "path": "p"} for i in range(3)]
+        out = dupes._star(rows, {(0, 1): 1, (1, 2): 1}, lambda a, b: True)
+        self.assertEqual([(k["id"], [m["id"] for m in ms]) for k, ms in out], [(0, [1])])
+
+    def test_delete_is_guarded(self):
+        im = self.drawing()
+        for n in "abcd":
+            self.save(im, n + ".png")
+        self.find()
+        g = dupes.view({})["groups"][0]
+        keep = next(f for f in g["files"] if f["keep"])
+        with self.assertRaises(ValueError):
+            dupes.mark({"group": g["id"], "file": keep["id"], "keep": False})
+        with self.assertRaises(ValueError):
+            self.do(dupes.delete, "all", 99)
+        extra = [Path(f["path"]) for f in g["files"] if not f["keep"]]
+        extra[0].write_bytes(b"changed since")
+        binned = []
+        def fake(p):
+            binned.append(Path(p)); os.remove(p)
+        with mock.patch.object(dupes, "recycle", fake):
+            j = self.do(dupes.delete, "all", 3)
+            self.assertEqual((j.errors, sorted(binned)), (1, sorted(extra[1:])))
+            Path(keep["path"]).unlink()                      # the kept copy vanished
+            self.save(im, extra[0].name); self.do(scanner.scan, str(extra[0].parent)); binned.clear()
+            with db.connect() as con:
+                con.execute("UPDATE files SET missing=0")     # pretend nobody noticed
+            self.do(dupes.delete, "all", dupes.view({})["marked"])
+            self.assertEqual(binned, [])
+        self.assertEqual(sum(b["deleted"] for b in dupes.log({})), 2)
+
+    def test_same_file_through_two_paths_is_not_deleted(self):
+        a = self.save(self.drawing(), "a.png")
+        os.link(a, self.src / "b.png")
+        self.find()
+        with mock.patch.object(dupes, "recycle") as r:
+            self.assertEqual(self.do(dupes.delete, "all", 1).errors, 1)
+            r.assert_not_called()
 
 
 class Web(Base):

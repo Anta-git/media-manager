@@ -7,12 +7,15 @@ Double-click `Start Media Sorter.bat`, then work through the tabs:
 1. **Set up**: scan a folder, then run AI tagging. Both can be stopped and continued.
 2. **Library**: browse and filter. Click tags in the side list to narrow the results; counts follow the current filters. Select examples of a category, such as Memes, and press Teach. Teach at least
    two categories (for example Memes and Art) with 5 or more examples each, then press Apply to all files.
-3. **Sort**: adjust the rules, make a preview, then move.
-4. **History**: undo any sort.
+3. **Duplicates**: find identical files, and the same picture at another size, format or quality. Review them, then
+   move the extras to the Recycle Bin. Small edits count as different pictures.
+4. **Sort**: adjust the rules, make a preview, then move.
+5. **History**: undo any sort, and see which duplicates were removed.
 
 ## Good to know
 
-- Nothing moves until you approve a preview. Files are never overwritten or deleted. Name clashes get ` (2)` added.
+- Nothing moves until you approve a preview. Files are never overwritten, and only
+  duplicates you confirm are removed, to the Recycle Bin. Name clashes get ` (2)` added.
 - Moves to another drive are copied and checksum-verified before the original is removed.
 - Dates come from photo metadata, then the ID in Twitter and 4chan filenames, then video metadata, then the
   file's modified date. Filename dates are when the file was posted.

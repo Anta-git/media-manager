@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS moves(
   id INTEGER PRIMARY KEY, batch_id INTEGER, file_id INTEGER, src TEXT, dst TEXT,
   size INTEGER, mtime_ns INTEGER, rule TEXT, status TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS moves_batch ON moves(batch_id, status);
+CREATE TABLE IF NOT EXISTS prints(
+  file_id INTEGER PRIMARY KEY, size INTEGER, mtime_ns INTEGER, sha BLOB, sig BLOB);
+CREATE TABLE IF NOT EXISTS dupes(
+  group_id INTEGER, file_id INTEGER PRIMARY KEY, kind TEXT, match TEXT, keep INTEGER);
+CREATE INDEX IF NOT EXISTS dupes_group ON dupes(group_id);
+CREATE TABLE IF NOT EXISTS deletions(
+  id INTEGER PRIMARY KEY, created TEXT, path TEXT, kept TEXT, size INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 """
 _local = threading.local()
