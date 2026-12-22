@@ -155,7 +155,7 @@ def run(job, model_factory=Model):
                             (rating, character, emb, fid))
             for fid, x, err in group:
                 if x is None:
-                    con.execute("UPDATE files SET error=? WHERE id=?", (err, fid))
+                    con.execute("UPDATE files SET error=?,problem=NULL WHERE id=?", (err, fid))
                     job.errors += 1
         job.done += len(group)
 

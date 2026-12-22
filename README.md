@@ -10,12 +10,14 @@ Double-click `Start Media Sorter.bat`, then work through the tabs:
 3. **Duplicates**: find identical files, and the same picture at another size, format or quality. Review them, then
    move the extras to the Recycle Bin. Small edits count as different pictures.
 4. **Sort**: adjust the rules, make a preview, then move.
-5. **History**: undo any sort, and see which duplicates were removed.
+5. **Unreadable**: files that could not be opened, grouped by cause. Find them in Explorer, check them again, or
+   move them to the Recycle Bin.
+6. **History**: undo any sort, and see which files were removed.
 
 ## Good to know
 
 - Nothing moves until you approve a preview. Files are never overwritten, and only
-  duplicates you confirm are removed, to the Recycle Bin. Name clashes get ` (2)` added.
+  duplicates and unreadable files you confirm are removed, to the Recycle Bin. Name clashes get ` (2)` added.
 - Moves to another drive are copied and checksum-verified before the original is removed.
 - Dates come from photo metadata, then the ID in Twitter and 4chan filenames, then video metadata, then the
   file's modified date. Filename dates are when the file was posted.

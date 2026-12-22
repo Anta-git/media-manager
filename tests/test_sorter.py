@@ -8,7 +8,7 @@ os.environ["MEDIA_SORTER_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
-from sorter import db, dupes, media, mover, rules, scanner, server, sources, tagger
+from sorter import db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
 
 
 def tearDownModule():
@@ -376,6 +376,63 @@ class Dupes(Base):
         with mock.patch.object(dupes, "recycle") as r:
             self.assertEqual(self.do(dupes.delete, "all", 1).errors, 1)
             r.assert_not_called()
+
+
+class Problems(Base):
+    def test_reasons_recheck_and_removal(self):
+        good = self.pic("good.png")
+        noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (300, 300, 3), np.uint8))
+        noise.save(self.src / "cut.png")
+        (self.src / "cut.png").write_bytes((self.src / "cut.png").read_bytes()[:90000])
+        for name, data in (("page.jpg", b"<!DOCTYPE html><html><title>404 &amp; <b>gone</b></title></html>"), ("s3.png", b"<?xml version='1.0'?><Error><Code>NoSuchKey</Code></Error>"),
+                           ("note.jpg", b'{"error": "rate limited"}'), ("empty.png", b""), ("zeros.jpg", bytes(200000)), ("junk.jpg", bytes(range(256)) * 9),
+                           ("movie.jpg", b"\x1aE\xdf\xa3" + bytes(range(200))), ("broken.mp4", b"\0\0\0\x18ftypmp42" + bytes(300))):
+            (self.src / name).write_bytes(data)
+        self.do(scanner.scan, str(self.src))
+        tagger.run(server.Job("t"), FakeModel)               # finds the picture that is cut off
+        v = problems.view({})
+        got = {f["name"]: (g["key"], f["detail"]) for g in v["groups"] for f in g["files"]}
+        self.assertEqual({k: x[0] for k, x in got.items()}, {
+            "page.jpg": "webpage", "s3.png": "webpage", "note.jpg": "text", "empty.png": "empty", "zeros.jpg": "blank",
+            "junk.jpg": "unknown", "movie.jpg": "wrongtype", "broken.mp4": "damaged", "cut.png": "damaged"})
+        self.assertEqual((got["page.jpg"][1], got["s3.png"][1]), ("Page says: 404 & gone", "Page says: NoSuchKey"))
+        self.assertEqual((v["total"], problems.count()), (9, 9))
+        self.assertEqual(problems.view({}), v)               # remembered reasons read the same
+        ids = {f["name"]: f["id"] for g in v["groups"] for f in g["files"]}
+        shutil.copy(good, self.src / "empty.png")            # replaced with a working download
+        (self.src / "zeros.jpg").unlink()
+        self.do(problems.recheck, list(ids.values()))
+        left = {r["name"] for r in _chosen_names()}
+        self.assertEqual(left, set(got) - {"empty.png", "zeros.jpg"})
+        good_id = self.rows("SELECT id FROM files WHERE name='good.png'")[0][0]
+        (self.src / "note.jpg").write_bytes(b"changed")
+        binned = []
+        def fake(p):
+            binned.append(Path(p).name); os.remove(p)
+        with mock.patch.object(dupes, "recycle", fake):
+            j = self.do(problems.remove, [ids["page.jpg"], ids["note.jpg"], ids["empty.png"], good_id])
+        self.assertEqual((binned, j.errors, good.exists()), (["page.jpg"], 1, True))
+        self.assertEqual(problems.count(), 6)
+
+    def test_duplicate_search_reports_damaged_files(self):
+        noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (300, 300, 3), np.uint8))
+        noise.save(self.src / "cut.jpg")
+        (self.src / "cut.jpg").write_bytes((self.src / "cut.jpg").read_bytes()[:20000])
+        self.do(scanner.scan, str(self.src))
+        self.assertEqual(problems.count(), 0)
+        self.assertIn("1 unreadable", self.do(dupes.find).result)
+        self.assertEqual(problems.count(), 1)
+
+    def test_older_library_is_upgraded(self):
+        con = db.connect()
+        with con:
+            con.execute("ALTER TABLE files DROP COLUMN problem")
+        db.init(); db.init()
+        self.assertEqual(problems.view({})["total"], 0)
+
+
+def _chosen_names():
+    return db.connect().execute("SELECT name FROM files WHERE missing=0 AND error IS NOT NULL").fetchall()
 
 
 class Web(Base):

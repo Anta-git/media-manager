@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps, JpegImagePlugin
-from . import db
+from . import db, media
 
 LIMIT = 5.5            # largest local difference (0-255) still put down to resizing and compression
 HOPELESS = 26          # beyond this no re-compression could explain it
@@ -163,7 +163,13 @@ def _cached(con, job, column, rows, fn, label):
         except Unsuitable:
             return b""                               # remembered, never compared
         except Exception:
+            if column == "sig":
+                try:                                 # e.g. HEIC: fine, just not comparable here
+                    media.load_image(r["path"])
+                except Exception as e:
+                    bad.append((f"{type(e).__name__}: {e}"[:300], r["id"]))
             return None
+    bad = []
     with ThreadPoolExecutor(10) as pool:
         for i in range(0, len(todo), 200):
             if job.cancelled:
@@ -178,7 +184,10 @@ def _cached(con, job, column, rows, fn, label):
                                 [(r["id"], r["size"], r["mtime_ns"], v) for r, v in out])
             have.update((r["id"], v) for r, v in out)
             job.done += len(part)
-            job.errors += len(part) - len(out)
+    if bad:                                          # list them under Unreadable
+        with db.write_lock, con:
+            con.executemany("UPDATE files SET error=?,problem=NULL WHERE id=? AND error IS NULL", bad)
+        job.errors += len(bad)
     return have
 
 
@@ -313,7 +322,8 @@ def find(job):
             con.executemany("INSERT INTO dupes(group_id,file_id,kind,match,keep) VALUES(?,?,?,?,?)",
                             [(n, r["id"], kind, m, m == "keep") for r, m in g])
     extra = sum(len(g) - 1 for g in groups)
-    return f"{len(groups):,} pictures have copies, {extra:,} extra files" if groups else "No duplicates found"
+    note = f". {job.errors:,} unreadable files were left out (see Unreadable)" if job.errors else ""
+    return (f"{len(groups):,} pictures have copies, {extra:,} extra files" if groups else "No duplicates found") + note
 
 
 # --- review and deletion ---------------------------------------------------

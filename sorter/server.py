@@ -2,7 +2,7 @@
 import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-from . import db, dupes, media, mover, rules, scanner, tagger
+from . import db, dupes, media, mover, problems, rules, scanner, tagger
 
 PORT = int(os.environ.get("MEDIA_SORTER_PORT", 8765))
 TOKEN = secrets.token_urlsafe(24)
@@ -171,7 +171,10 @@ API = {
     "plan": plan, "apply": lambda q: start("Moving files", mover.apply, int(q["id"])),
     "undo": lambda q: start("Undo", mover.undo, int(q["id"])), "history": history,
     "find_dupes": lambda q: start("Duplicate search", dupes.find), "dupes": dupes.view, "mark_dupe": dupes.mark,
-    "delete_dupes": lambda q: start("Removing duplicates", dupes.delete, str(q["kind"]), int(q["count"])), "deletions": dupes.log, "browse": browse, "reveal": reveal,
+    "delete_dupes": lambda q: start("Removing duplicates", dupes.delete, str(q["kind"]), int(q["count"])), "deletions": dupes.log,
+    "problems": problems.view, "problem_count": problems.count,
+    "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
+    "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": reveal,
 }
 
 

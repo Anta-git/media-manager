@@ -10,9 +10,9 @@ SKIP_DIRS = {"$recycle.bin", "system volume information", "node_modules", ".git"
 CLOUD_ONLY = 0x00400000 | 0x00001000     # reading these would trigger a cloud download
 
 
-def walk(root):
+def walk(root, denied=None):
     own = str(db.APP).lower()
-    for d, dirs, names in os.walk(root):
+    for d, dirs, names in os.walk(root, onerror=denied and (lambda e: denied.append(e.filename))):
         dirs[:] = [x for x in dirs if x.lower() not in SKIP_DIRS and os.path.join(d, x).lower() != own]
         for n in names:
             ext = n.rsplit(".", 1)[-1].lower() if "." in n else ""
@@ -54,7 +54,7 @@ UPSERT = """INSERT INTO files(path,folder,name,ext,kind,size,mtime_ns,width,heig
   ON CONFLICT(path) DO UPDATE SET folder=excluded.folder,name=excluded.name,ext=excluded.ext,kind=excluded.kind,
   size=excluded.size,mtime_ns=excluded.mtime_ns,width=excluded.width,height=excluded.height,
   duration=excluded.duration,taken=excluded.taken,date_source=excluded.date_source,source=excluded.source,
-  camera=excluded.camera,gps=excluded.gps,error=excluded.error,missing=0,tagged=0,embedding=NULL"""
+  camera=excluded.camera,gps=excluded.gps,error=excluded.error,missing=0,tagged=0,embedding=NULL,problem=NULL"""
 
 
 def scan(root, job):
@@ -67,8 +67,8 @@ def scan(root, job):
     known = {r["path"].lower(): r for r in con.execute("SELECT id,path,size,mtime_ns,missing FROM files")
              if r["path"].lower().startswith(prefix.lower())}
     job.message = "Listing files"
-    seen, todo, back = set(), [], []
-    for item in walk(root):
+    seen, todo, back, denied = set(), [], [], []
+    for item in walk(root, denied):
         if job.cancelled:
             return "Stopped"
         key = item[0].lower()
@@ -93,4 +93,5 @@ def scan(root, job):
                 con.executemany(UPSERT, rows)
             job.done += len(rows)
             job.errors += sum(1 for r in rows if r[-1])
-    return f"{len(seen):,} files found, {len(todo):,} new or changed, {job.errors:,} unreadable"
+    return (f"{len(seen):,} files found, {len(todo):,} new or changed, {job.errors:,} unreadable"
+            + (f". {len(denied):,} folders could not be opened: {'; '.join(denied[:3])}" if denied else ""))
