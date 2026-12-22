@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Media Sorter</title><link rel="icon" href="data:,">
+<title>Media Manager</title><link rel="icon" href="data:,">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f5f4,#171918);--panel:light-dark(#fff,#202322);--ink:light-dark(#1b1f1d,#e8ebe9);
 --dim:light-dark(#5c6661,#9aa5a0);--line:light-dark(#d9dedb,#343a37);--accent:light-dark(#0b6b4f,#5cc9a1);--on:light-dark(#fff,#0c1f18);--bad:light-dark(#a8321f,#f0917f)}
@@ -36,7 +36,10 @@ progress{width:100%;height:6px;accent-color:var(--accent);display:block;margin-t
 .copy{border:2px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}.copy.keep{border-color:var(--accent)}.copy .pic{height:190px;border:0;border-radius:0;padding:0;background:var(--bg)}.copy .pic img{width:100%;height:100%;object-fit:contain;display:block}
 .copy:not(.keep) .pic img{opacity:.55}.copy div{padding:8px 10px;font-size:13px;overflow-wrap:anywhere;flex:1}.copy .pick{border:0;border-top:1px solid var(--line);border-radius:0}.copy.keep .pick{background:var(--accent);color:var(--on);font-weight:600}.copy:not(.keep) .pick{color:var(--bad)}
 .prob{display:grid;grid-template-columns:auto 64px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.prob .p{width:64px;height:64px;display:grid;place-items:center;background:var(--bg);border-radius:4px;overflow:hidden;font-size:12px;color:var(--dim)}.prob .p button{width:64px;height:64px;padding:0;border:0;background:none;min-height:0}.prob .p img{width:100%;height:100%;object-fit:contain}.prob b,.prob .dim{overflow-wrap:anywhere}
+.modes{margin-bottom:16px}.modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
 .flip{position:relative;height:74vh;background:var(--bg);margin-top:12px}.flip img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#menu{position:fixed;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;min-width:190px;box-shadow:0 8px 24px #0005}#menu button{display:block;width:100%;text-align:left;border:0;background:none;min-height:32px}#menu button:hover,#menu button:focus{background:var(--bg)}
+button.del{color:var(--bad)}.acts{margin-top:10px}
 .bar{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-top:16px}
 .rule{border-top:1px solid var(--line);padding:14px 0}.cond{margin:8px 0 0 28px}
 .group{display:grid;grid-template-columns:minmax(200px,1fr) auto minmax(0,2fr);gap:16px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
@@ -49,13 +52,13 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:12px 0}dt{col
 table{border-collapse:collapse}td{padding:2px 16px 2px 0;font-variant-numeric:tabular-nums}.cols{display:flex;gap:40px;flex-wrap:wrap}
 @media(max-width:800px){.view,.group,.lib{grid-template-columns:minmax(0,1fr)}.tagpane{position:static}.taglist{max-height:260px}main{padding:16px}}
 </style></head><body>
-<header><h1>Media Sorter</h1><nav id="nav"></nav><label class="ck"><input type="checkbox" id="blur">Blur pictures</label></header>
+<header><h1>Media Manager</h1><nav id="nav"></nav><label class="ck"><input type="checkbox" id="blur">Blur pictures</label></header>
 <div id="job" hidden role="status"><div class="row"><span class="grow" id="jobtext"></span><button id="stop">Stop</button></div><progress id="jobbar"></progress></div>
-<main id="main"></main><dialog id="dlg"></dialog><datalist id="taglist"></datalist><datalist id="cats"></datalist>
+<main id="main"></main><dialog id="dlg"></dialog><div id="menu" role="menu" hidden></div><datalist id="taglist"></datalist><datalist id="cats"></datalist>
 <script>
 const TOKEN="__TOKEN__",$=s=>document.querySelector(s),n=x=>Number(x).toLocaleString();
 function h(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k.startsWith("on"))e[k]=v;else if(v===true)e.setAttribute(k,"");else if(v!==false&&v!=null)e.setAttribute(k,v)}e.append(...kids.flat().filter(k=>k!=null&&k!==false));return e}
-async function api(name,body={}){let r;try{r=await fetch("/api/"+name,{method:"POST",headers:{"X-Token":TOKEN},body:JSON.stringify(body)})}catch{throw Error("Media Sorter is not running. Start it again, then reload this page.")}const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+async function api(name,body={}){let r;try{r=await fetch("/api/"+name,{method:"POST",headers:{"X-Token":TOKEN},body:JSON.stringify(body)})}catch{throw Error("Media Manager is not running. Start it again, then reload this page.")}const d=await r.json();if(!r.ok)throw Error(d.error);return d}
 const act=f=>async(...a)=>{try{await f(...a)}catch(e){alert(e.message)}};
 const thumb=id=>"/thumb/"+id+"?v=2";   // v=2 bypasses entries cached before thumbnails were revalidated
 const size=b=>b>1e9?(b/1e9).toFixed(1)+" GB":b>1e6?(b/1e6).toFixed(1)+" MB":Math.ceil(b/1e3)+" KB";
@@ -112,25 +115,52 @@ async function library(m){const live=filter.filter(c=>c.value),s=await api("stat
   ...filter.map((c,i)=>condRow(c,()=>{filter.splice(i,1);again()},again)));
  const body=h("div"),pane=open&&s.total?tagPane(live,[r.total,s.tagged]):null;m.append(h("div",{class:"lib"+(pane?"":" min")},...(pane?[pane]:[]),body));
  if(!r.total)return body.append(h("p",{class:"dim"},live.length?"No files match these filters.":"Nothing here yet. Scan a folder in Set up."));
- const count=h("span",{class:"grow"}),sync=()=>{count.textContent=picked.size?`${n(picked.size)} selected`:"Ctrl+click or Shift+click pictures to select them, then teach a category."};let last=null;
+ const count=h("span",{class:"grow"}),sync=()=>{count.textContent=picked.size?`${n(picked.size)} selected`:"Click to view, right-click for actions, Ctrl+click or Shift+click to select several.";sel.forEach(e=>e.hidden=!picked.size);idle.hidden=picked.size>0};let last=null;
  const tiles=r.files.map((f,i)=>{const b=h("button",{class:"tile"+(picked.has(f.id)?" sel":""),title:f.name,"aria-label":f.name},f.error?h("span",{},"Unreadable"):h("img",{loading:"lazy",src:thumb(f.id),alt:""}),f.kind!=="image"&&!f.error&&h("span",{},f.kind==="video"?dur(f.duration):"GIF"),f.category&&h("span",{class:"cat"},f.category+(f.taught?" ✓":"")));
-  b.onclick=e=>{if(!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!picked.size)return view(i);if(e.shiftKey&&last!=null){for(let k=Math.min(i,last);k<=Math.max(i,last);k++){picked.add(r.files[k].id);tiles[k].classList.add("sel")}}else{picked.has(f.id)?picked.delete(f.id):picked.add(f.id);b.classList.toggle("sel")}last=i;sync()};return b});
+  b.onclick=e=>{if(!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!picked.size)return view(i);if(e.shiftKey&&last!=null){for(let k=Math.min(i,last);k<=Math.max(i,last);k++){picked.add(r.files[k].id);tiles[k].classList.add("sel")}}else{picked.has(f.id)?picked.delete(f.id):picked.add(f.id);b.classList.toggle("sel")}last=i;sync()};
+  b.oncontextmenu=e=>{e.preventDefault();const many=picked.has(f.id)&&picked.size>1;menu(e,many?many_(()=>[...picked]):[["View",()=>view(i)],["Select",()=>{picked.add(f.id);b.classList.add("sel");last=i;sync()}],...fileActs(f,()=>render())])};return b});
  body.append(h("div",{class:"grid"},tiles));
  const cat=h("input",{list:"cats",placeholder:"Category, such as Memes","aria-label":"Category"});
  const teach=v=>act(async()=>{const c=v===null?null:cat.value.trim();if(!picked.size)throw Error("Select some pictures first");if(v!==null&&!c)throw Error("Type a category name");await api("teach",{ids:[...picked],category:c});picked.clear();render()});
- body.append(h("div",{class:"bar row"},count,cat,h("button",{class:"go",onclick:teach()},"Teach"),h("button",{onclick:teach(null)},"Clear category"),h("button",{onclick:run("learn")},"Apply to all files"),h("button",{onclick:()=>{picked.clear();render()}},"Deselect"),
-  h("button",{disabled:!offset,onclick:()=>{offset-=120;render();scrollTo(0,0)}},"Previous"),h("span",{class:"dim"},`${n(offset+1)} to ${n(offset+shown.length)}`),h("button",{disabled:offset+120>=r.total,onclick:()=>{offset+=120;render();scrollTo(0,0)}},"Next")));sync()}
+ const idle=h("button",{onclick:run("learn")},"Apply categories to all files"),sel=[h("div",{class:"row"},many_(()=>[...picked]).map(([t,f])=>h("button",{class:t==="Delete"?"del":null,onclick:f},t)),h("button",{onclick:()=>{picked.clear();render()}},"Deselect")),
+  h("div",{class:"row"},cat,h("button",{class:"go",onclick:teach()},"Teach"),h("button",{onclick:teach(null)},"Clear category"))];
+ body.append(h("div",{class:"bar row"},count,...sel,idle,
+  h("div",{class:"row"},h("button",{disabled:!offset,onclick:()=>{offset-=120;render();scrollTo(0,0)}},"Previous"),h("span",{class:"dim"},`${n(offset+1)} to ${n(offset+shown.length)}`),h("button",{disabled:offset+120>=r.total,onclick:()=>{offset+=120;render();scrollTo(0,0)}},"Next"))));sync()}
+// What can be done to one file, and to a selection. Used by the viewer, the right-click menu and the selection bar.
+const note=t=>{$("#job").hidden=false;$("#jobtext").className="grow";$("#jobtext").textContent=t;$("#jobbar").hidden=true;$("#stop").textContent="Dismiss"};
+const copyFiles=ids=>act(async()=>{const r=await api("copy",{ids});note(`${n(r.copied)} ${r.copied===1?"file":"files"} copied. Paste into a folder, chat or email.`)});
+const copyText=t=>act(async()=>{await navigator.clipboard.writeText(t);note("Copied")});
+function fileActs(f,done){return[["Open",act(()=>api("open",{id:f.id}))],["Open with",act(()=>api("open_with",{id:f.id}))],["Copy file",copyFiles([f.id])],["Copy path",copyText(f.path)],["Show in Explorer",act(()=>api("reveal",{id:f.id}))],
+ ["Delete",act(async()=>{if(!confirm(`Move ${f.name} to the Recycle Bin?`))return;document.querySelectorAll("#dlg video").forEach(v=>{v.pause();v.removeAttribute("src");v.load()});   // Windows cannot delete a file that is playing
+  try{await api("delete_now",{id:f.id})}finally{picked.delete(f.id);await done()}})]]}
+function many_(ids){return[["Open",act(async()=>{const l=ids();if(l.length>10)throw Error("Select 10 files or fewer to open them together.");for(const id of l)await api("open",{id})})],["Copy files",()=>copyFiles(ids())()],
+ ["Delete",()=>{const l=ids();if(confirm(`Move ${n(l.length)} ${l.length===1?"file":"files"} to the Recycle Bin? You can restore them until it is emptied.`)){picked.clear();run("delete_files",{ids:l})()}}]]}
+function menu(e,items){const x=$("#menu"),back=document.activeElement;const close=()=>{x.hidden=true;removeEventListener("pointerdown",out,true);removeEventListener("scroll",close,true)},out=ev=>{if(!x.contains(ev.target))close()};
+ x.replaceChildren(...items.map(([t,f])=>h("button",{role:"menuitem",class:t==="Delete"?"del":null,onclick:()=>{close();f()}},t)));x.hidden=false;
+ x.style.left=Math.max(4,Math.min(e.clientX,innerWidth-x.offsetWidth-8))+"px";x.style.top=Math.max(4,Math.min(e.clientY,innerHeight-x.offsetHeight-8))+"px";x.firstChild.focus({preventScroll:true});
+ x.onkeydown=k=>{const b=[...x.children],i=b.indexOf(document.activeElement);if(k.key==="Escape"){close();back?.focus()}else if(k.key==="ArrowDown"){k.preventDefault();b[(i+1)%b.length].focus()}else if(k.key==="ArrowUp"){k.preventDefault();b[(i-1+b.length)%b.length].focus()}};
+ addEventListener("pointerdown",out,true);addEventListener("scroll",close,true)}
+addEventListener("keydown",e=>{if(tab!=="Library"||$("#dlg").open||!$("#menu").hidden||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||!picked.size)return;if(e.key==="Delete")many_(()=>[...picked])[2][1]();if(e.key==="Escape"){picked.clear();render()}});
 const dur=d=>d==null?"Video":`${Math.floor(d/60)}:${String(Math.floor(d%60)).padStart(2,"0")}`;
-async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("div",{class:"tags"});
+async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("div",{class:"tags"}),acts=fileActs(f,async()=>{await render();shown.some(x=>x.id===f.id)?view(i):shown.length?view(Math.min(i,shown.length-1)):d.close()});
  const pic=f.kind==="video"?h("video",{src:"/media/"+f.id,controls:true,autoplay:true,loop:true}):h("img",{src:"/media/"+f.id,alt:f.name});if(f.kind!=="video")pic.onerror=()=>{pic.onerror=null;pic.src=thumb(f.id)};
  const info=[["Dimensions",f.width&&`${f.width} × ${f.height}`],["Size",size(f.size)],["Date",f.taken],["Date from",f.date_source],["Source",f.source],["Rating",f.rating],["Character",f.character],["Category",f.category&&f.category+(f.taught?" (taught)":` (${Math.round(f.category_score*100)}% sure)`)],["Camera",f.camera],["Location",f.gps],["Problem",f.error],["Folder",f.path.slice(0,-f.name.length)]].filter(x=>x[1]);
- d.replaceChildren(h("div",{class:"row"},h("h3",{class:"grow",style:"overflow-wrap:anywhere"},f.name),h("button",{disabled:!i,onclick:()=>view(i-1)},"Previous"),h("button",{disabled:i>=shown.length-1,onclick:()=>view(i+1)},"Next"),h("button",{onclick:act(()=>api("reveal",{id:f.id}))},"Show in Explorer"),h("button",{onclick:()=>d.close()},"Close")),
+ d.replaceChildren(h("div",{class:"row"},h("h3",{class:"grow",style:"overflow-wrap:anywhere"},f.name),h("button",{disabled:!i,onclick:()=>view(i-1)},"Previous"),h("button",{disabled:i>=shown.length-1,onclick:()=>view(i+1)},"Next"),h("button",{onclick:()=>d.close()},"Close")),
+  h("div",{class:"row acts"},acts.map(([t,a],k)=>h("button",{class:t==="Delete"?"del":k?null:"go",onclick:a},t))),
   h("div",{class:"view",style:"margin-top:12px"},h("div",{},pic),h("div",{},h("dl",{},info.flatMap(([k,v])=>[h("dt",{},k),h("dd",{},String(v))])),tags)));
- d.onkeydown=e=>{if(e.target.tagName!=="VIDEO"){if(e.key==="ArrowLeft"&&i)view(i-1);if(e.key==="ArrowRight")view(i+1)}};if(!d.open)d.showModal();
+ d.onkeydown=e=>{if(e.target.tagName!=="VIDEO"){if(e.key==="ArrowLeft"&&i)view(i-1);if(e.key==="ArrowRight")view(i+1)}if(e.key==="Delete")acts.at(-1)[1]();if(e.key==="Enter"&&e.target===d)acts[0][1]()};if(!d.open)d.showModal();
  const t=await api("tags",{id:f.id}).catch(()=>[]);tags.append(...t.map(x=>h("button",{title:`${Math.round(x.score*100)}% sure`,onclick:()=>{d.close();filter=[{field:"tag",op:"is",value:x.name}];offset=0;go("Library")}},tagLabel(x.name))))}
-$("#dlg").onclose=()=>$("#dlg").replaceChildren();
+$("#dlg").onclose=()=>{if(!$("#dlg").open)$("#dlg").replaceChildren()};   // the event arrives late; another file may be open by now
 
-async function sorting(m){let rs=await api("rules"),dirty=false;const p=await api("plan"),[inp,br]=pathInput("dest","D:\\Sorted");
+async function sorting(m){const one=localStorage.mode==="one",mode=(v,t)=>h("button",{"aria-pressed":String(one===v),onclick:()=>{localStorage.mode=v?"one":"rules";render()}},t);
+ m.append(h("div",{class:"row modes",role:"group","aria-label":"How to organize"},mode(false,"Sort by rules"),mode(true,"Everything into one folder")));
+ return one?gathering(m):byRules(m)}
+async function gathering(m){const p=await api("plan"),[inp,br]=pathInput("gather","D:\\All media"),box=(key,t)=>{const c=h("input",{type:"checkbox"});c.checked=localStorage[key]==="1";c.onchange=()=>localStorage[key]=c.checked?"1":"0";return[c,h("label",{class:"ck"},c,t)]};
+ const[fl,flat]=box("flatten","Also pull files out of subfolders already inside this location"),[un,bad]=box("gatherbad","Include unreadable files");
+ m.append(h("section",{class:"step"},h("h2",{},"Move everything to one folder"),h("p",{class:"dim"},"Gathers every scanned file, from all the folders you have scanned, straight into the folder you choose. Files with the same name get a number added. The preview moves nothing."),
+  h("div",{class:"row"},inp,br,h("button",{class:"go",onclick:()=>run("gather",{dest:inp.value,flatten:fl.checked,unreadable:un.checked})()},"Make preview")),h("div",{style:"display:grid;gap:8px;margin-top:12px"},flat,bad)));
+ if(p&&p.flat)planned(m,p)}
+async function byRules(m){let rs=await api("rules"),dirty=false;const p=await api("plan"),[inp,br]=pathInput("dest","D:\\Sorted");
  const box=h("div"),state=h("span",{class:"dim"}),save=async()=>{await api("save_rules",{rules:rs});dirty=false;state.textContent="Saved"};
  const mark=()=>{dirty=true;state.textContent="Not saved yet"};
  const draw=()=>box.replaceChildren(...rs.map((r,i)=>{const nm=h("input",{"aria-label":"Rule name"}),fo=h("input",{class:"grow","aria-label":"Destination folder"});nm.value=r.name;fo.value=r.folder;nm.oninput=()=>{r.name=nm.value;mark()};fo.oninput=()=>{r.folder=fo.value;mark()};
@@ -140,8 +170,9 @@ async function sorting(m){let rs=await api("rules"),dirty=false;const p=await ap
  m.append(h("section",{class:"step"},h("h2",{},"Rules"),h("p",{class:"dim"},"Each file goes to the first rule it fully matches. Files matching no rule stay where they are. In folder names you can use {year} {month} {day} {source} {kind} {ext} {rating} {category} {character} {orientation} {camera}."),box,
   h("div",{class:"row"},h("button",{onclick:()=>{rs.push({name:"New rule",folder:"New folder/{year}",conditions:[{field:"tag",op:"is",value:""}]});mark();draw()}},"Add rule"),h("button",{onclick:act(save)},"Save rules"),h("button",{onclick:act(async()=>{if(confirm("Replace your rules with the original set?")){await api("reset_rules");render()}})},"Restore defaults"),state)),
  h("section",{class:"step"},h("h2",{},"Preview"),h("p",{class:"dim"},"Choose where the sorted folders go. The preview moves nothing. Use the same drive as your files to make moving nearly instant."),h("div",{class:"row"},inp,br,h("button",{class:"go",onclick:act(async()=>{if(dirty)await save();await run("preview",{dest:inp.value})()})},"Make preview"))));
- if(p)m.append(h("section",{class:"step"},h("div",{class:"row"},h("h2",{class:"grow"},`${n(p.total)} files would move to ${p.dest}`),h("button",{class:"go",disabled:!p.total,onclick:()=>{if(confirm(`Move ${n(p.total)} files into ${p.dest}? You can undo this from History.`))run("apply",{id:p.id})()}},`Move ${n(p.total)} files`)),h("p",{class:"dim"},`${n(p.staying)} ${p.staying===1?"file stays where it is":"files stay where they are"}.`),
-  p.groups.slice(0,300).map(g=>h("div",{class:"group"},h("div",{},h("b",{},g.folder),h("div",{class:"dim"},g.rule)),h("span",{},n(g.count)),h("div",{class:"s"},g.samples.map(i=>h("img",{loading:"lazy",src:thumb(i),alt:""}))))),p.groups.length>300&&h("p",{class:"dim"},`And ${n(p.groups.length-300)} more folders.`)))}
+ if(p&&!p.flat)planned(m,p)}
+function planned(m,p){m.append(h("section",{class:"step"},h("div",{class:"row"},h("h2",{class:"grow"},`${n(p.total)} files would move to ${p.dest}`),h("button",{class:"go",disabled:!p.total,onclick:()=>{if(confirm(`Move ${n(p.total)} files into ${p.dest}? You can undo this from History.`))run("apply",{id:p.id})()}},`Move ${n(p.total)} files`)),h("p",{class:"dim"},`${n(p.staying)} ${p.staying===1?"file stays where it is":"files stay where they are"}.`),
+  p.groups.slice(0,300).map(g=>h("div",{class:"group"},h("div",{},h("b",{},g.folder),h("div",{class:"dim"},p.flat?"Moves out of this folder":g.rule)),h("span",{},n(g.count)),h("div",{class:"s"},g.samples.map(i=>h("img",{loading:"lazy",src:thumb(i),alt:""}))))),p.groups.length>300&&h("p",{class:"dim"},`And ${n(p.groups.length-300)} more folders.`)))}
 
 let chosen=new Set();
 function peek(f){const d=$("#dlg");d.onkeydown=null;d.replaceChildren(h("div",{class:"row"},h("h3",{class:"grow",style:"overflow-wrap:anywhere"},f.name),h("button",{onclick:()=>d.close()},"Close")),h("p",{class:"dim",style:"margin:6px 0 0"},"This is as much of the picture as your browser can recover."),h("div",{class:"flip"},h("img",{src:"/media/"+f.id,alt:f.name})));d.showModal()}
@@ -177,8 +208,8 @@ function flip(fs){let i=0;const d=$("#dlg"),t=h("h3",{class:"grow",style:"overfl
  d.onkeydown=e=>{if(["ArrowLeft","ArrowRight"].includes(e.key))next()};const sw=h("button",{class:"go",onclick:next},"Switch");d.replaceChildren(h("div",{class:"row"},t,sw,h("button",{onclick:()=>d.close()},"Close")),h("p",{class:"dim",style:"margin:6px 0 0"},"Copies are shown in the same spot. Switch back and forth: anything that differs will jump out."),h("div",{class:"flip"},im));show();if(!d.open)d.showModal();sw.focus()}
 
 async function history_(m){const del=await api("deletions");const hs=await api("history");if(!hs.length&&!del.length)return m.append(h("p",{class:"dim"},"No files have been moved yet."));
- if(del.length)m.append(h("section",{class:"step"},h("h2",{},"Files removed"),h("p",{class:"dim"},"Restore these from the Windows Recycle Bin, then scan the folder again."),del.map(b=>h("details",{},h("summary",{},`${b.created}, ${n(b.deleted)} moved to the Recycle Bin (${size(b.bytes)})${b.skipped?`, ${n(b.skipped)} skipped`:""}`),b.files.map(x=>h("div",{style:"overflow-wrap:anywhere;margin:6px 0"},x.path,x.note?h("span",{class:"bad"}," Skipped: "+x.note):h("div",{class:"dim"},x.kept?"Kept: "+x.kept:"Unreadable file")))))));
+ if(del.length)m.append(h("section",{class:"step"},h("h2",{},"Files removed"),h("p",{class:"dim"},"Restore these from the Windows Recycle Bin, then scan the folder again."),del.map(b=>h("details",{},h("summary",{},`${b.created}, ${n(b.deleted)} moved to the Recycle Bin (${size(b.bytes)})${b.skipped?`, ${n(b.skipped)} skipped`:""}`),b.files.map(x=>h("div",{style:"overflow-wrap:anywhere;margin:6px 0"},x.path,x.note?h("span",{class:"bad"}," Skipped: "+x.note):h("div",{class:"dim"},x.kept?"Kept: "+x.kept:x.kept===null?"Deleted from the Library":"Unreadable file")))))));
  m.append(...hs.map(b=>{const c=b.counts,done=c.done||0;return h("section",{class:"step"},h("div",{class:"row"},h("div",{class:"grow"},h("h2",{},b.dest),h("div",{class:"dim"},[b.created,`${n(done)} moved`,c.undone&&`${n(c.undone)} returned`,c.failed&&`${n(c.failed)} skipped`,c.planned&&`${n(c.planned)} not reached`].filter(Boolean).join(", "))),h("button",{disabled:!done,onclick:()=>{if(confirm(`Return ${n(done)} files to their original folders?`))run("undo",{id:b.id})()}},"Undo")),
   b.notes.length>0&&h("details",{},h("summary",{},"Files with problems"),b.notes.map(x=>h("div",{style:"overflow-wrap:anywhere"},x.src,h("span",{class:"bad"}," "+x.note)))))}))}
-go("Set up");watch();
+api("stats").then(s=>go(s.total?"Library":"Set up"),()=>go("Set up"));watch();
 </script></body></html>

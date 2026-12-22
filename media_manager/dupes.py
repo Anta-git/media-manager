@@ -8,7 +8,7 @@ Being wrong costs someone a picture, so matching is strict and works in two step
     better copy with the other file's settings and seeing whether that explains it.
 Animations and videos only match when the files are byte-for-byte identical.
 """
-import ctypes, hashlib, io, os, warnings
+import ctypes, hashlib, io, os, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import numpy as np
@@ -374,7 +374,13 @@ def recycle(path):
     # Undoable, quiet, but Windows still asks before deleting anything it cannot recycle.
     names = ctypes.create_unicode_buffer(path + "\0")
     op = Op(None, 3, ctypes.cast(names, ctypes.c_wchar_p), None, 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000, 0, None, None)
-    code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    for _ in range(2):                                   # Windows itself waits about a second each time
+        code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if code != 32 or not os.path.exists(path):       # 32: still open, perhaps in our own viewer
+            break
+        time.sleep(0.25)
+    if code == 32:
+        raise OSError("another program is using this file")
     if code or op.aborted or os.path.exists(path):
         raise OSError(f"Windows could not recycle it (code {code})")
 

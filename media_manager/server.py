@@ -2,9 +2,9 @@
 import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-from . import db, dupes, media, mover, problems, rules, scanner, tagger
+from . import actions, db, dupes, media, mover, problems, rules, scanner, tagger
 
-PORT = int(os.environ.get("MEDIA_SORTER_PORT", 8765))
+PORT = int(os.environ.get("MEDIA_MANAGER_PORT", 8765))
 TOKEN = secrets.token_urlsafe(24)
 STATIC = db.APP / "static"
 mimetypes.add_type("image/avif", ".avif")
@@ -22,6 +22,7 @@ class Job:
         return dict(self.__dict__)
 
 
+CHANGES_FILES = {"Moving files", "Undo", "Removing duplicates", "Removing unreadable files", "Deleting files"}
 job, job_lock = None, threading.Lock()
 thumbs = threading.Semaphore(8)
 
@@ -110,7 +111,9 @@ def plan(_):
         return None
     groups = {}
     for r in con.execute("SELECT m.file_id,m.src,m.dst,m.rule FROM moves m WHERE m.batch_id=? ORDER BY m.id", (b["id"],)):
-        folder = os.path.relpath(os.path.dirname(r["dst"]), b["dest"])
+        # When everything goes to one folder, what matters is where files come from.
+        flat = r["rule"] == mover.EVERYTHING
+        folder = os.path.dirname(r["src"]) if flat else os.path.relpath(os.path.dirname(r["dst"]), b["dest"])
         g = groups.setdefault(folder, {"folder": folder, "rule": r["rule"], "count": 0, "samples": []})
         g["count"] += 1
         if len(g["samples"]) < 8:
@@ -118,6 +121,7 @@ def plan(_):
     total = sum(g["count"] for g in groups.values())
     every = con.execute("SELECT COUNT(*) FROM files WHERE missing=0").fetchone()[0]
     return {"id": b["id"], "dest": b["dest"], "total": total, "staying": every - total,
+            "flat": any(g["rule"] == mover.EVERYTHING for g in groups.values()),
             "groups": sorted(groups.values(), key=lambda g: g["folder"].lower())}
 
 
@@ -140,11 +144,11 @@ def browse(_):
     return {"path": os.path.normpath(p.stdout.decode()) if p.stdout else ""}
 
 
-def reveal(q):
-    r = db.connect().execute("SELECT path FROM files WHERE id=?", (int(q["id"]),)).fetchone()
-    if r and os.path.exists(r[0]):
-        subprocess.Popen(f'explorer /select,"{r[0]}"')
-    return {"ok": True}
+def delete_now(q):
+    """Delete one file right away, without the progress bar."""
+    if job and job.running and job.name in CHANGES_FILES:
+        raise ValueError(f"Wait for the current task to finish: {job.name}")
+    return {"message": actions.delete([q["id"]], Job("Delete"))}
 
 
 def cancel(_):
@@ -168,13 +172,16 @@ API = {
     "download_model": lambda q: start("Model download", tagger.download),
     "learn": lambda q: start("Learning categories", tagger.learn),
     "preview": lambda q: start("Preview", mover.make_plan, str(q["dest"]).strip().strip('"'), rules.load()),
+    "gather": lambda q: start("Preview", mover.gather_plan, str(q["dest"]).strip().strip('"'), bool(q.get("flatten")), bool(q.get("unreadable"))),
     "plan": plan, "apply": lambda q: start("Moving files", mover.apply, int(q["id"])),
     "undo": lambda q: start("Undo", mover.undo, int(q["id"])), "history": history,
     "find_dupes": lambda q: start("Duplicate search", dupes.find), "dupes": dupes.view, "mark_dupe": dupes.mark,
     "delete_dupes": lambda q: start("Removing duplicates", dupes.delete, str(q["kind"]), int(q["count"])), "deletions": dupes.log,
     "problems": problems.view, "problem_count": problems.count,
     "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
-    "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": reveal,
+    "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": actions.reveal,
+    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now,
+    "delete_files": lambda q: start("Deleting files", actions.delete, list(q["ids"])),
 }
 
 
@@ -294,12 +301,12 @@ def main():
     try:
         srv = Server(("127.0.0.1", PORT), Handler)
     except OSError:
-        print(f"Port {PORT} is busy. Media Sorter may already be running: http://127.0.0.1:{PORT}")
+        print(f"Port {PORT} is busy. Media Manager may already be running: http://127.0.0.1:{PORT}")
         webbrowser.open(f"http://127.0.0.1:{PORT}")
         return
     db.init()
     mover.recover()
-    print(f"Media Sorter is running at http://127.0.0.1:{PORT}\nKeep this window open. Press Ctrl+C to stop.")
+    print(f"Media Manager is running at http://127.0.0.1:{PORT}\nKeep this window open. Press Ctrl+C to stop.")
     if "--no-browser" not in sys.argv:
         webbrowser.open(f"http://127.0.0.1:{PORT}")
     try:

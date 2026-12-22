@@ -3,8 +3,8 @@ import os, sqlite3, threading
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
-DATA = Path(os.environ.get("MEDIA_SORTER_DATA") or APP / "data")
-MODEL_DIR = Path(os.environ.get("MEDIA_SORTER_MODEL") or APP / "models" / "wd-eva02-large-tagger-v3")
+DATA = Path(os.environ.get("MEDIA_MANAGER_DATA") or APP / "data")
+MODEL_DIR = Path(os.environ.get("MEDIA_MANAGER_MODEL") or APP / "models" / "wd-eva02-large-tagger-v3")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(

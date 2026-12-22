@@ -3,12 +3,12 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-TMP = Path(tempfile.mkdtemp(prefix="media-sorter-test-"))
-os.environ["MEDIA_SORTER_DATA"] = str(TMP / "data")
+TMP = Path(tempfile.mkdtemp(prefix="media-manager-test-"))
+os.environ["MEDIA_MANAGER_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
-from sorter import db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
+from media_manager import actions, db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
 
 
 def tearDownModule():
@@ -177,6 +177,46 @@ class Move(Base):
         self.do(mover.undo, b)
         self.assertEqual(self.snapshot(self.src), before)
         self.assertEqual(self.snapshot(self.out), theirs)
+
+    def test_gather_everything_into_one_folder(self):
+        for i, folder in enumerate(("a", "b/deep", "c")):
+            self.pic("same.jpg", (i * 90, 0, 0), folder=self.src / folder)
+        self.pic("extra.png", folder=self.dir / "other source")
+        self.pic("SAME.jpg", "green", folder=self.out)                    # already there, and never scanned
+        self.pic("sorted.png", folder=self.out / "Memes")
+        self.pic("here.png", folder=self.out)
+        (self.src / "junk.jpg").write_bytes(b"<html>")
+        for d in (self.src, self.dir / "other source", self.out / "Memes"):
+            self.do(scanner.scan, str(d))
+        before = self.snapshot(self.dir)
+        def moves():
+            return {(Path(r["src"]).name, Path(r["dst"]).relative_to(self.out).as_posix()) for r in self.rows(
+                "SELECT src,dst FROM moves WHERE batch_id=(SELECT MAX(id) FROM batches)")}
+        base = {("same.jpg", "same (2).jpg"), ("same.jpg", "same (3).jpg"), ("same.jpg", "same (4).jpg"), ("extra.png", "extra.png")}
+        j = self.do(mover.gather_plan, str(self.out), False, False)
+        self.assertEqual(moves(), base)
+        self.assertIn("1 left in its subfolders", j.result)
+        self.do(mover.gather_plan, str(self.out), True, True)
+        self.assertEqual(moves(), base | {("sorted.png", "sorted.png"), ("junk.jpg", "junk.jpg")})
+        p = server.plan({})
+        self.assertEqual((p["flat"], p["total"], len(p["groups"])), (True, 6, 6))
+        self.assertEqual(self.snapshot(self.dir), before)
+        self.assertEqual(self.do(mover.apply, p["id"]).errors, 0)
+        self.assertEqual(sorted(x[0] for x in self.snapshot(self.dir).values()), sorted(x[0] for x in before.values()))
+        self.assertEqual(self.do(mover.gather_plan, str(self.out), True, True).result, "0 files to move, 6 already in place")
+        self.do(mover.undo, p["id"])
+        self.assertEqual(self.snapshot(self.dir), before)
+
+    def test_gather_does_not_confuse_similar_folder_names(self):
+        self.pic("x.png", folder=self.dir / "out2")
+        self.do(scanner.scan, str(self.dir / "out2"))
+        self.assertIn("1 files to move", self.do(mover.gather_plan, str(self.out), False, False).result)
+
+    def test_bad_destinations_are_refused(self):
+        a = self.pic("a.png")
+        for d in ("", "relative", str(a), next(f"{c}:\\x" for c in "QZYXWV" if not os.path.exists(f"{c}:\\"))):
+            with self.assertRaises(ValueError):
+                self.do(mover.gather_plan, d, False, False)
 
     def test_changed_file_and_late_collision_are_skipped(self):
         a, c = self.pic("a.png"), self.pic("c.png")
@@ -433,6 +473,50 @@ class Problems(Base):
 
 def _chosen_names():
     return db.connect().execute("SELECT name FROM files WHERE missing=0 AND error IS NOT NULL").fetchall()
+
+
+class Actions(Base):
+    def setUp(self):
+        super().setUp()
+        for n in "abc":
+            self.pic(f"{n} ünï.png")
+        self.do(scanner.scan, str(self.src))
+        self.id = {r["name"][0]: r["id"] for r in self.rows()}
+
+    def test_open_uses_the_right_file_and_reports_missing_ones(self):
+        with mock.patch.object(os, "startfile") as s:
+            actions.open_file({"id": self.id["a"]})
+            s.assert_called_once_with(str(self.src / "a ünï.png"))
+            (self.src / "b ünï.png").unlink()
+            for i in (self.id["b"], 9999):
+                with self.assertRaises(ValueError):
+                    actions.open_file({"id": i})
+
+    def test_delete(self):
+        a, b, c = (self.src / f"{n} ünï.png" for n in "abc")
+        a.write_bytes(b"edited after the scan")          # still what the user is looking at
+        with mock.patch.object(dupes, "recycle", os.remove):
+            server.delete_now({"id": self.id["a"]})
+            self.assertEqual((a.exists(), b.exists(), server.files({})["total"]), (False, True, 2))
+            b.unlink()
+            with self.assertRaises(ValueError):
+                server.delete_now({"id": self.id["b"]})
+            j = self.do(actions.delete, [self.id["b"], self.id["c"], self.id["c"], 9999])
+            self.assertEqual((j.done, j.errors, c.exists()), (2, 1, False))
+
+    def test_delete_waits_for_moves(self):
+        busy = server.Job("Moving files")
+        with mock.patch.object(server, "job", busy), mock.patch.object(dupes, "recycle") as r:
+            with self.assertRaises(ValueError):
+                server.delete_now({"id": self.id["a"]})
+            r.assert_not_called()
+
+    def test_file_in_use_is_kept_and_explained(self):
+        with open(self.src / "a ünï.png", "rb"):
+            with self.assertRaisesRegex(ValueError, "another program is using"):
+                server.delete_now({"id": self.id["a"]})
+        self.assertTrue((self.src / "a ünï.png").exists())
+        self.assertEqual(server.files({})["total"], 3)
 
 
 class Web(Base):

@@ -16,18 +16,56 @@ def lp(p):
     return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
 
 
-def make_plan(dest, ruleset, job):
+EVERYTHING = "(everything)"      # stands in for the rule name when gathering
+
+
+def _destination(dest):
     if not dest or not os.path.isabs(dest):
         raise ValueError("Choose a full destination path, such as D:\\Sorted")
     dest = os.path.abspath(dest)
+    if not os.path.isdir(os.path.splitdrive(dest)[0] + os.sep):
+        raise ValueError(f"The drive for {dest} is not available")
+    if os.path.isfile(dest):
+        raise ValueError(f"{dest} is a file, not a folder")
+    return dest
+
+
+def make_plan(dest, ruleset, job):
+    """Plan a sort: each file goes to the folder its first matching rule names."""
+    dest = _destination(dest)
     R.validate(ruleset)
+    return _plan(dest, ((rule["name"], os.path.join(dest, *R.folder_for(rule["folder"], f)), f)
+                        for rule, f in R.assign(ruleset)), job)
+
+
+def gather_plan(dest, flatten, unreadable, job):
+    """Plan moving every scanned file straight into one folder.
+
+    Files already somewhere inside that folder stay put unless flatten is set, so
+    gathering into a sorted collection does not undo the sorting.
+    """
+    dest = _destination(dest)
+    inside = os.path.normcase(dest).rstrip(os.sep) + os.sep
+    skipped = 0
+
+    def items():
+        nonlocal skipped
+        for f in db.connect().execute("SELECT * FROM files WHERE missing=0 AND (error IS NULL OR ?) ORDER BY id", (bool(unreadable),)):
+            if not flatten and os.path.normcase(f["folder"]).startswith(inside):
+                skipped += 1
+            else:
+                yield EVERYTHING, dest, f
+    result = _plan(dest, items(), job)
+    return result + (f", {skipped:,} left in its subfolders" if skipped else "")
+
+
+def _plan(dest, items, job):
     con = db.connect()
-    used, listing, rows, already = set(), {}, [], 0
+    used, listing, rows, already, suffix = set(), {}, [], 0, {}
     job.message = "Working out destinations"
-    for rule, f in R.assign(ruleset):
+    for rule, folder, f in items:
         if job.cancelled:
             return "Stopped"
-        folder = os.path.join(dest, *R.folder_for(rule["folder"], f))
         job.done += 1
         if os.path.normcase(folder) == os.path.normcase(f["folder"]):
             already += 1
@@ -39,11 +77,12 @@ def make_plan(dest, ruleset, job):
             except OSError:
                 listing[key] = set()
         stem, ext = os.path.splitext(f["name"])
-        name, n = f["name"], 2
+        name, n = f["name"], suffix.get((key, f["name"].lower()), 2)
         while name.lower() in listing[key] or (key, name.lower()) in used:
             name, n = f"{stem} ({n}){ext}", n + 1
+        suffix[(key, f["name"].lower())] = n         # many sources can share a name; do not recount
         used.add((key, name.lower()))
-        rows.append((f["id"], f["path"], os.path.join(folder, name), f["size"], f["mtime_ns"], rule["name"]))
+        rows.append((f["id"], f["path"], os.path.join(folder, name), f["size"], f["mtime_ns"], rule))
     with db.write_lock, con:
         old = "SELECT id FROM batches WHERE status='planned'"
         con.execute(f"DELETE FROM moves WHERE batch_id IN ({old})")

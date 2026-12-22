@@ -1,7 +1,6 @@
 """Explain why a file could not be read, and let the user deal with it."""
 import html, os, re
-from datetime import datetime
-from . import db, dupes, media, scanner
+from . import actions, db, media, scanner
 
 REASONS = {     # key: (title, what it means), in the order shown
     "webpage": ("Saved web pages, not pictures", "The download failed, and an error page was saved under a picture's name. There is no picture inside. You would need to download it again."),
@@ -141,25 +140,5 @@ def recheck(ids, job):
 
 def remove(ids, job):
     """Send chosen unreadable files to the Recycle Bin."""
-    con, rows = db.connect(), _chosen(ids)
-    job.total, job.message = len(rows), "Moving files to the Recycle Bin"
-    when, freed = datetime.now().isoformat(sep=" ", timespec="seconds"), 0
-    for r in rows:
-        if job.cancelled:
-            break
-        note = None
-        try:
-            if not dupes._fresh(r):
-                raise OSError("file changed since it was listed; check it again first")
-            dupes.recycle(r["path"])
-            freed += r["size"]
-        except OSError as e:
-            note = str(e)[:300]
-            job.errors += 1
-        with db.write_lock, con:
-            if note is None:
-                con.execute("UPDATE files SET missing=1 WHERE id=?", (r["id"],))
-                con.execute("DELETE FROM dupes WHERE file_id=?", (r["id"],))
-            con.execute("INSERT INTO deletions(created,path,kept,size,note) VALUES(?,?,'',?,?)", (when, r["path"], r["size"], note))
-        job.done += 1
-    return (f"{job.done - job.errors:,} files moved to the Recycle Bin" + (f", {job.errors:,} skipped (see History)" if job.errors else ""))
+    actions.recycle_all(_chosen(ids), "", job)
+    return actions.summary(job)
