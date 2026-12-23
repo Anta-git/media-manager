@@ -522,6 +522,19 @@ class Actions(Base):
         self.assertIn("NEW 猫.v2.png", os.listdir(self.src))
         self.assertEqual(self.do(scanner.scan, str(self.src)).done, 0)
 
+    def test_move_selection_and_undo(self):
+        self.pic("a ünï.png", "blue", folder=self.out)
+        before = self.snapshot(self.dir)
+        j = self.do(mover.move_to, [self.id["a"], self.id["b"], self.id["b"]], str(self.out))
+        self.assertEqual((j.done, j.errors, j.result), (2, 0, "2 files moved"))
+        self.assertEqual(sorted(os.listdir(self.out)), ["a ünï (2).png", "a ünï.png", "b ünï.png"])
+        self.assertEqual(os.listdir(self.src), ["c ünï.png"])
+        self.assertIn("1 already in place", self.do(mover.move_to, [self.id["b"]], str(self.out)).result)
+        with self.assertRaises(ValueError):
+            self.do(mover.move_to, [self.id["c"]], "nowhere")
+        self.do(mover.undo, self.rows("SELECT id FROM batches WHERE status='applied'")[0][0])
+        self.assertEqual(self.snapshot(self.dir), before)
+
     def test_delete_waits_for_moves(self):
         busy = server.Job("Moving files")
         with mock.patch.object(server, "job", busy), mock.patch.object(dupes, "recycle") as r:

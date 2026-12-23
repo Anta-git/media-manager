@@ -190,6 +190,7 @@ API = {
     "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
     "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": actions.reveal,
     "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename,
+    "move_to": lambda q: start("Moving files", mover.move_to, list(q["ids"]), str(q["dest"]).strip().strip('"')),
     "delete_files": lambda q: start("Deleting files", actions.delete, list(q["ids"])),
 }
 

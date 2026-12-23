@@ -59,6 +59,19 @@ def gather_plan(dest, flatten, unreadable, job):
     return result + (f", {skipped:,} left in its subfolders" if skipped else "")
 
 
+def move_to(ids, dest, job):
+    """Move chosen files into a folder straight away. Undoable from History."""
+    dest, con = _destination(dest), db.connect()
+    rows = [r for i in dict.fromkeys(map(int, ids))
+            if (r := con.execute("SELECT * FROM files WHERE id=? AND missing=0", (i,)).fetchone())]
+    result = _plan(dest, (("Moved from the Library", dest, r) for r in rows), job)
+    bid = con.execute("SELECT id FROM batches WHERE status='planned'").fetchone()
+    if not bid or not con.execute("SELECT 1 FROM moves WHERE batch_id=?", (bid[0],)).fetchone():
+        return result
+    job.done = 0
+    return apply(bid[0], job)
+
+
 def _plan(dest, items, job):
     con = db.connect()
     used, listing, rows, already, suffix = set(), {}, [], 0, {}
