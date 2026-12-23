@@ -1,7 +1,7 @@
 """Things the user can do to a file from the Library."""
-import os, subprocess
+import os, re, subprocess
 from datetime import datetime
-from . import db, dupes, media
+from . import db, dupes, media, mover, rules
 
 
 def path_of(file_id):
@@ -41,6 +41,28 @@ def copy(q):
     if p.returncode or p.stderr.strip():
         raise ValueError("Windows could not copy the files")
     return {"copied": len(paths)}
+
+
+def rename(q):
+    """Give a file a new name in the same folder. The extension always stays."""
+    old, stem = path_of(q["id"]), str(q["name"]).strip()
+    if not stem or re.search(r'[<>:"/\\|?*\x00-\x1f]', stem) or rules._RESERVED.fullmatch(stem):
+        raise ValueError('That name will not work in Windows. Avoid < > : " / \\ | ? * and leave it at least one character long.')
+    new = os.path.join(os.path.dirname(old), stem + os.path.splitext(old)[1])
+    if new == old:
+        return {"ok": True}
+    if os.path.lexists(mover.lp(new)) and os.path.normcase(new) != os.path.normcase(old):
+        raise ValueError("A file with that name is already in this folder.")
+    try:
+        os.rename(mover.lp(old), mover.lp(new))
+    except OSError as e:
+        raise ValueError(f"Not renamed: {e.strerror or e}")
+    con = db.connect()
+    with db.write_lock, con:
+        mover._relocate(con, int(q["id"]), new)
+        # Keep earlier sorts undoable: they need to know where the file is now.
+        con.execute("UPDATE moves SET dst=? WHERE file_id=? AND dst=? AND status='done'", (new, int(q["id"]), old))
+    return {"ok": True}
 
 
 def recycle_all(rows, kept, job, only_if_unchanged=True):

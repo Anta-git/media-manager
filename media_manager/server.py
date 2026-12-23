@@ -144,10 +144,19 @@ def browse(_):
     return {"path": os.path.normpath(p.stdout.decode()) if p.stdout else ""}
 
 
-def delete_now(q):
-    """Delete one file right away, without the progress bar."""
+def not_while_moving():
     if job and job.running and job.name in CHANGES_FILES:
         raise ValueError(f"Wait for the current task to finish: {job.name}")
+
+
+def rename(q):
+    not_while_moving()
+    return actions.rename(q)
+
+
+def delete_now(q):
+    """Delete one file right away, without the progress bar."""
+    not_while_moving()
     return {"message": actions.delete([q["id"]], Job("Delete"))}
 
 
@@ -180,7 +189,7 @@ API = {
     "problems": problems.view, "problem_count": problems.count,
     "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
     "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": actions.reveal,
-    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now,
+    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename,
     "delete_files": lambda q: start("Deleting files", actions.delete, list(q["ids"])),
 }
 

@@ -5,8 +5,8 @@ Browse, search, sort and clean up large collections of images and videos. Runs e
 Double-click `Start Media Manager.bat`, then work through the tabs:
 
 1. **Set up**: scan a folder, then run AI tagging. Both can be stopped and continued.
-2. **Library**: browse and filter. Click a picture to view it; right-click it, or select several, to open, copy or
-   delete them. Delete sends files to the Recycle Bin. Click tags in the side list to narrow the results; counts follow the current filters. Select examples of a category, such as Memes, and press Teach. Teach at least
+2. **Library**: browse and filter. Click a picture to view it; right-click it, or select several, to open, copy,
+   rename or delete them. Delete sends files to the Recycle Bin. Click tags in the side list to narrow the results; counts follow the current filters. Select examples of a category, such as Memes, and press Teach. Teach at least
    two categories (for example Memes and Art) with 5 or more examples each, then press Apply to all files.
 3. **Duplicates**: find identical files, and the same picture at another size, format or quality. Review them, then
    move the extras to the Recycle Bin. Small edits count as different pictures.

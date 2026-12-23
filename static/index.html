@@ -39,6 +39,7 @@ progress{width:100%;height:6px;accent-color:var(--accent);display:block;margin-t
 .modes{margin-bottom:16px}.modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
 .flip{position:relative;height:74vh;background:var(--bg);margin-top:12px}.flip img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #menu{position:fixed;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;min-width:190px;box-shadow:0 8px 24px #0005}#menu button{display:block;width:100%;text-align:left;border:0;background:none;min-height:32px}#menu button:hover,#menu button:focus{background:var(--bg)}
+#ask{width:min(620px,94vw)}#ask h2{margin-bottom:12px}#ask .row+.row{margin-top:14px}
 button.del{color:var(--bad)}.acts{margin-top:10px}
 .bar{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-top:16px}
 .rule{border-top:1px solid var(--line);padding:14px 0}.cond{margin:8px 0 0 28px}
@@ -54,7 +55,7 @@ table{border-collapse:collapse}td{padding:2px 16px 2px 0;font-variant-numeric:ta
 </style></head><body>
 <header><h1>Media Manager</h1><nav id="nav"></nav><label class="ck"><input type="checkbox" id="blur">Blur pictures</label></header>
 <div id="job" hidden role="status"><div class="row"><span class="grow" id="jobtext"></span><button id="stop">Stop</button></div><progress id="jobbar"></progress></div>
-<main id="main"></main><dialog id="dlg"></dialog><div id="menu" role="menu" hidden></div><datalist id="taglist"></datalist><datalist id="cats"></datalist>
+<main id="main"></main><dialog id="dlg"></dialog><dialog id="ask"></dialog><div id="menu" role="menu" hidden></div><datalist id="taglist"></datalist><datalist id="cats"></datalist>
 <script>
 const TOKEN="__TOKEN__",$=s=>document.querySelector(s),n=x=>Number(x).toLocaleString();
 function h(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k.startsWith("on"))e[k]=v;else if(v===true)e.setAttribute(k,"");else if(v!==false&&v!=null)e.setAttribute(k,v)}e.append(...kids.flat().filter(k=>k!=null&&k!==false));return e}
@@ -130,7 +131,11 @@ async function library(m){const live=filter.filter(c=>c.value),s=await api("stat
 const note=t=>{$("#job").hidden=false;$("#jobtext").className="grow";$("#jobtext").textContent=t;$("#jobbar").hidden=true;$("#stop").textContent="Dismiss"};
 const copyFiles=ids=>act(async()=>{const r=await api("copy",{ids});note(`${n(r.copied)} ${r.copied===1?"file":"files"} copied. Paste into a folder, chat or email.`)});
 const copyText=t=>act(async()=>{await navigator.clipboard.writeText(t);note("Copied")});
+function ask(title,{label,value="",ok="Save",browse=false,after=""}){return new Promise(res=>{const d=$("#ask"),i=h("input",{class:"grow","aria-label":label,placeholder:label}),end=v=>{d.close();res(v)};i.value=value;d.oncancel=()=>res(null);
+ d.replaceChildren(h("form",{onsubmit:e=>{e.preventDefault();if(i.value.trim())end(i.value.trim())}},h("h2",{},title),h("div",{class:"row"},i,after&&h("span",{class:"dim"},after),browse&&h("button",{type:"button",onclick:act(async()=>{const r=await api("browse");if(r.path)i.value=r.path})},"Browse")),
+  h("div",{class:"row"},h("button",{class:"go",type:"submit"},ok),h("button",{type:"button",onclick:()=>end(null)},"Cancel"))));d.showModal();i.focus();i.select()})}
 function fileActs(f,done){return[["Open",act(()=>api("open",{id:f.id}))],["Open with",act(()=>api("open_with",{id:f.id}))],["Copy file",copyFiles([f.id])],["Copy path",copyText(f.path)],["Show in Explorer",act(()=>api("reveal",{id:f.id}))],
+ ["Rename",act(async()=>{const dot=f.name.lastIndexOf("."),name=await ask("Rename file",{label:"New name",value:f.name.slice(0,dot),after:f.name.slice(dot),ok:"Rename"});if(name===null)return;await api("rename",{id:f.id,name});await done()})],
  ["Delete",act(async()=>{if(!confirm(`Move ${f.name} to the Recycle Bin?`))return;document.querySelectorAll("#dlg video").forEach(v=>{v.pause();v.removeAttribute("src");v.load()});   // Windows cannot delete a file that is playing
   try{await api("delete_now",{id:f.id})}finally{picked.delete(f.id);await done()}})]]}
 function many_(ids){return[["Open",act(async()=>{const l=ids();if(l.length>10)throw Error("Select 10 files or fewer to open them together.");for(const id of l)await api("open",{id})})],["Copy files",()=>copyFiles(ids())()],
@@ -140,9 +145,9 @@ function menu(e,items){const x=$("#menu"),back=document.activeElement;const clos
  x.style.left=Math.max(4,Math.min(e.clientX,innerWidth-x.offsetWidth-8))+"px";x.style.top=Math.max(4,Math.min(e.clientY,innerHeight-x.offsetHeight-8))+"px";x.firstChild.focus({preventScroll:true});
  x.onkeydown=k=>{const b=[...x.children],i=b.indexOf(document.activeElement);if(k.key==="Escape"){close();back?.focus()}else if(k.key==="ArrowDown"){k.preventDefault();b[(i+1)%b.length].focus()}else if(k.key==="ArrowUp"){k.preventDefault();b[(i-1+b.length)%b.length].focus()}};
  addEventListener("pointerdown",out,true);addEventListener("scroll",close,true)}
-addEventListener("keydown",e=>{if(tab!=="Library"||$("#dlg").open||!$("#menu").hidden||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||!picked.size)return;if(e.key==="Delete")many_(()=>[...picked])[2][1]();if(e.key==="Escape"){picked.clear();render()}});
+addEventListener("keydown",e=>{if(tab!=="Library"||$("#dlg").open||$("#ask").open||!$("#menu").hidden||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||!picked.size)return;if(e.key==="Delete")many_(()=>[...picked])[2][1]();if(e.key==="Escape"){picked.clear();render()}});
 const dur=d=>d==null?"Video":`${Math.floor(d/60)}:${String(Math.floor(d%60)).padStart(2,"0")}`;
-async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("div",{class:"tags"}),acts=fileActs(f,async()=>{await render();shown.some(x=>x.id===f.id)?view(i):shown.length?view(Math.min(i,shown.length-1)):d.close()});
+async function view(i){const f=shown[i],d=$("#dlg");if(!f)return;const tags=h("div",{class:"tags"}),acts=fileActs(f,async()=>{await render();const k=shown.findIndex(x=>x.id===f.id);k>=0?view(k):shown.length?view(Math.min(i,shown.length-1)):d.close()});
  const pic=f.kind==="video"?h("video",{src:"/media/"+f.id,controls:true,autoplay:true,loop:true}):h("img",{src:"/media/"+f.id,alt:f.name});if(f.kind!=="video")pic.onerror=()=>{pic.onerror=null;pic.src=thumb(f.id)};
  const info=[["Dimensions",f.width&&`${f.width} × ${f.height}`],["Size",size(f.size)],["Date",f.taken],["Date from",f.date_source],["Source",f.source],["Rating",f.rating],["Character",f.character],["Category",f.category&&f.category+(f.taught?" (taught)":` (${Math.round(f.category_score*100)}% sure)`)],["Camera",f.camera],["Location",f.gps],["Problem",f.error],["Folder",f.path.slice(0,-f.name.length)]].filter(x=>x[1]);
  d.replaceChildren(h("div",{class:"row"},h("h3",{class:"grow",style:"overflow-wrap:anywhere"},f.name),h("button",{disabled:!i,onclick:()=>view(i-1)},"Previous"),h("button",{disabled:i>=shown.length-1,onclick:()=>view(i+1)},"Next"),h("button",{onclick:()=>d.close()},"Close")),

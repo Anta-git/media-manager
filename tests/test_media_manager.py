@@ -504,6 +504,24 @@ class Actions(Base):
             j = self.do(actions.delete, [self.id["b"], self.id["c"], self.id["c"], 9999])
             self.assertEqual((j.done, j.errors, c.exists()), (2, 1, False))
 
+    def test_rename(self):
+        a = self.src / "a ünï.png"
+        self.plan(ALL)
+        with db.connect() as con:                           # pretend an earlier sort put it here
+            con.execute("UPDATE moves SET status='done',dst=? WHERE file_id=?", (str(a), self.id["a"]))
+        for bad in ("", "  ", "x/y", "..\\up", "what?", "CON", "b ünï"):
+            with self.assertRaises(ValueError, msg=bad):
+                server.rename({"id": self.id["a"], "name": bad})
+        self.assertTrue(a.exists())
+        server.rename({"id": self.id["a"], "name": "New 猫.v2"})
+        new = self.src / "New 猫.v2.png"
+        self.assertEqual((a.exists(), new.exists()), (False, True))
+        self.assertEqual(actions.path_of(self.id["a"]), str(new))
+        self.assertEqual(self.rows(f"SELECT dst FROM moves WHERE file_id={self.id['a']}")[0][0], str(new))
+        server.rename({"id": self.id["a"], "name": "NEW 猫.v2"})      # only the capitals change
+        self.assertIn("NEW 猫.v2.png", os.listdir(self.src))
+        self.assertEqual(self.do(scanner.scan, str(self.src)).done, 0)
+
     def test_delete_waits_for_moves(self):
         busy = server.Job("Moving files")
         with mock.patch.object(server, "job", busy), mock.patch.object(dupes, "recycle") as r:
