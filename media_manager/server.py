@@ -48,16 +48,19 @@ def start(name, fn, *args):
 
 
 SORTS = {"newest": "f.taken DESC,f.id", "oldest": "f.taken,f.id", "largest": "f.size DESC,f.id",
-         "least sure": "f.category_score IS NULL,f.category_score,f.id", "name": "f.name,f.id"}
+         "least sure": "f.category_score IS NULL,f.category_score,f.id", "name": "f.name,f.id",
+         # Multiplying by a large seed modulo a prime scatters IDs, yet pages stay consistent for that seed.
+         "random": "(f.id*{seed})%2147483647,f.id"}
 
 
 def files(q):
     where, args = rules.compile_conditions(q.get("conditions", []))
     con = db.connect()
+    order = SORTS.get(q.get("sort"), SORTS["newest"]).format(seed=10 ** 8 + int(q.get("seed", 0)) % 10 ** 9)
     total = con.execute(f"SELECT COUNT(*) FROM files f WHERE {where}", args).fetchone()[0]
     rows = con.execute(f"SELECT f.id,f.path,f.name,f.kind,f.size,f.width,f.height,f.duration,f.taken,f.date_source,f.source,"
                        f"f.camera,f.gps,f.rating,f.character,f.category,f.category_score,f.taught,f.error,f.tagged,f.favorite FROM files f "
-                       f"WHERE {where} ORDER BY {SORTS.get(q.get('sort'), SORTS['newest'])} LIMIT 120 OFFSET ?",
+                       f"WHERE {where} ORDER BY {order} LIMIT 120 OFFSET ?",
                        (*args, max(0, int(q.get("offset", 0)))))
     return {"total": total, "files": [dict(r) for r in rows]}
 

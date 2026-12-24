@@ -561,6 +561,19 @@ class Actions(Base):
         self.assertEqual(server.files({})["total"], 3)
 
 
+class Browsing(Base):
+    def test_random_order_covers_everything_once(self):
+        with db.connect() as con:
+            con.executemany("INSERT INTO files(id,path,name) VALUES(?,?,'x')", [(i, str(i)) for i in range(1, 501)])
+        def order(seed):
+            return [f["id"] for o in range(0, 600, 120) for f in server.files({"sort": "random", "seed": seed, "offset": o})["files"]]
+        a, b = order(1), order(987654321)
+        self.assertEqual((sorted(a), sorted(b)), (list(range(1, 501)),) * 2)
+        self.assertEqual(a, order(1))
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, sorted(a))
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()

@@ -20,7 +20,7 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--acce
 section.step{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}section.step p{margin:0 0 12px;max-width:75ch}
 #job{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 24px}
 progress{width:100%;height:6px;accent-color:var(--accent);display:block;margin-top:6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile,160px),1fr));gap:8px;margin-top:16px}
 .tile{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:var(--line);padding:0;border:0;display:block;width:100%}
 .tile img{width:100%;height:100%;object-fit:cover;display:block}.tile.sel{outline:4px solid var(--accent);outline-offset:-4px}
 .tile span{position:absolute;left:6px;bottom:6px;background:#000b;color:#fff;font-size:12px;padding:1px 6px;border-radius:4px}
@@ -100,6 +100,8 @@ function condRow(c,remove,change=()=>{}){const v=h("input",{class:"grow","aria-l
  ops();return h("div",{class:"row cond"},f,o,v,h("button",{onclick:remove,"aria-label":"Remove condition"},"Remove"))}
 
 const tagLabel=t=>/[a-z0-9]{2}/.test(t)?t.replaceAll("_"," "):t;   // keep emoticons such as >_< intact
+let seed=Math.floor(Math.random()*1e9);
+const TILES={Small:"110px",Medium:"160px",Large:"270px"},tileSize=()=>document.body.style.setProperty("--tile",TILES[localStorage.tiles]||TILES.Medium);tileSize();
 let tagFind="",tagScroll=0,tagCache={};
 function tagPane(live,version){const list=h("div",{class:"taglist"}),head=h("h3",{},"Tags"),find=h("input",{type:"search",placeholder:"Find a tag","aria-label":"Find a tag"});find.value=tagFind;
  const key=JSON.stringify([live,version]),is=t=>filter.findIndex(c=>c.field==="tag"&&c.op==="is"&&c.value===t);
@@ -110,10 +112,10 @@ function tagPane(live,version){const list=h("div",{class:"taglist"}),head=h("h3"
  const settle=()=>requestAnimationFrame(()=>{list.scrollTop=tagScroll});
  if(tagCache.key===key){draw();settle()}else{list.append(h("p",{class:"dim"},"Counting tags"));api("tag_counts",{conditions:live}).then(tags=>{if(tagPane.want!==key)return;tagCache={key,tags};draw();settle()}).catch(e=>list.replaceChildren(h("p",{class:"bad"},e.message)))}
  tagPane.want=key;return h("aside",{class:"tagpane","aria-label":"Tags"},head,find,list)}
-async function library(m){const live=filter.filter(c=>c.value),s=await api("stats"),r=await api("files",{conditions:live,sort,offset});shown=r.files;
+async function library(m){const live=filter.filter(c=>c.value),s=await api("stats"),r=await api("files",{conditions:live,sort,offset,seed});shown=r.files;
  $("#cats").replaceChildren(...[...new Set(["Memes","Art",...s.taught.map(t=>t[0])])].map(c=>h("option",{value:c})));
  const again=()=>{offset=0;picked.clear();render()},open=localStorage.tags!=="0",favAt=filter.findIndex(c=>c.field==="favorite"&&c.op==="is"&&c.value==="yes");
- m.append(h("div",{class:"row"},h("h2",{class:"grow"},`${n(r.total)} ${r.total===1?"file":"files"}`),h("label",{class:"row"},"Order",h("select",{onchange:e=>{sort=e.target.value;offset=0;render()}},["newest","oldest","largest","least sure","name"].map(x=>h("option",{selected:x===sort},x)))),h("button",{onclick:()=>{filter.push({field:"tag",op:"is",value:""});render()}},"Add filter"),h("button",{class:"tog","aria-pressed":String(favAt>=0),onclick:()=>{favAt>=0?filter.splice(favAt,1):filter.push({field:"favorite",op:"is",value:"yes"});again()}},"Favorites"),h("button",{"aria-expanded":String(open),onclick:()=>{localStorage.tags=open?"0":"1";render()}},open?"Hide tags":"Show tags")),
+ m.append(h("div",{class:"row"},h("h2",{class:"grow"},`${n(r.total)} ${r.total===1?"file":"files"}`),h("label",{class:"row"},"Order",h("select",{onchange:e=>{sort=e.target.value;offset=0;render()}},["newest","oldest","largest","least sure","name","random"].map(x=>h("option",{selected:x===sort},x)))),sort==="random"&&h("button",{onclick:()=>{seed=Math.floor(Math.random()*1e9);offset=0;render()}},"Shuffle again"),h("label",{class:"row"},"Pictures",h("select",{onchange:e=>{localStorage.tiles=e.target.value;tileSize()}},Object.keys(TILES).map(x=>h("option",{selected:x===(localStorage.tiles||"Medium")},x)))),h("button",{onclick:()=>{filter.push({field:"tag",op:"is",value:""});render()}},"Add filter"),h("button",{class:"tog","aria-pressed":String(favAt>=0),onclick:()=>{favAt>=0?filter.splice(favAt,1):filter.push({field:"favorite",op:"is",value:"yes"});again()}},"Favorites"),h("button",{"aria-expanded":String(open),onclick:()=>{localStorage.tags=open?"0":"1";render()}},open?"Hide tags":"Show tags")),
   ...filter.map((c,i)=>condRow(c,()=>{filter.splice(i,1);again()},again)));
  const body=h("div"),pane=open&&s.total?tagPane(live,[r.total,s.tagged]):null;m.append(h("div",{class:"lib"+(pane?"":" min")},...(pane?[pane]:[]),body));
  if(!r.total)return body.append(h("p",{class:"dim"},live.length?"No files match these filters.":"Nothing here yet. Scan a folder in Set up."));
