@@ -113,6 +113,25 @@ def favorite(q):
     return {"ok": True}
 
 
+def searches(_=None):
+    row = db.connect().execute("SELECT value FROM settings WHERE key='searches'").fetchone()
+    return json.loads(row[0]) if row else []
+
+
+def save_search(q):
+    """Remember a set of filters under a name. Reusing a name replaces it; no filters removes it."""
+    name, conditions = str(q["name"]).strip()[:60], q.get("conditions") or []
+    if not name:
+        raise ValueError("Give the search a name")
+    rules.compile_conditions(conditions)
+    keep = [s for s in searches() if s["name"].lower() != name.lower()]
+    if conditions:
+        keep.append({"name": name, "conditions": conditions, "sort": q["sort"] if q.get("sort") in SORTS else "newest"})
+    with db.write_lock, db.connect() as con:
+        con.execute("INSERT OR REPLACE INTO settings VALUES('searches',?)", (json.dumps(sorted(keep, key=lambda s: s["name"].lower())),))
+    return searches()
+
+
 def plan(_):
     con = db.connect()
     b = con.execute("SELECT * FROM batches WHERE status='planned' ORDER BY id DESC LIMIT 1").fetchone()
@@ -198,7 +217,7 @@ API = {
     "problems": problems.view, "problem_count": problems.count,
     "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
     "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": actions.reveal,
-    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename, "favorite": favorite,
+    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename, "searches": searches, "save_search": save_search, "favorite": favorite,
     "move_to": lambda q: start("Moving files", mover.move_to, list(q["ids"]), str(q["dest"]).strip().strip('"')),
     "delete_files": lambda q: start("Deleting files", actions.delete, list(q["ids"])),
 }

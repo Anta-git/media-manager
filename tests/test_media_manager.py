@@ -562,6 +562,19 @@ class Actions(Base):
 
 
 class Browsing(Base):
+    def test_saved_searches(self):
+        cats = [{"field": "tag", "op": "is", "value": "cat"}]
+        server.save_search({"name": "Zebra", "conditions": cats, "sort": "random"})
+        server.save_search({"name": "cats", "conditions": cats, "sort": "bogus"})
+        self.assertEqual([(s["name"], s["sort"]) for s in server.searches()], [("cats", "newest"), ("Zebra", "random")])
+        server.save_search({"name": "CATS", "conditions": cats * 2})
+        self.assertEqual([(s["name"], len(s["conditions"])) for s in server.searches()], [("CATS", 2), ("Zebra", 1)])
+        for bad in ({"name": " ", "conditions": cats}, {"name": "x", "conditions": [{"field": "nope", "op": "is", "value": "1"}]}):
+            with self.assertRaises(ValueError):
+                server.save_search(bad)
+        server.save_search({"name": "cats"})
+        self.assertEqual([s["name"] for s in server.searches()], ["Zebra"])
+
     def test_random_order_covers_everything_once(self):
         with db.connect() as con:
             con.executemany("INSERT INTO files(id,path,name) VALUES(?,?,'x')", [(i, str(i)) for i in range(1, 501)])
