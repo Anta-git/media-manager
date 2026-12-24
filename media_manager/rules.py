@@ -22,6 +22,7 @@ TEXT = {"kind": "f.kind", "source": "f.source", "rating": "COALESCE(f.rating,'no
         "category": "COALESCE(f.category,'none')", "character": "COALESCE(f.character,'none')",
         "name": "f.name", "folder": "f.folder", "camera": "COALESCE(f.camera,'none')",
         "date_source": "f.date_source",
+        "favorite": "CASE f.favorite WHEN 1 THEN 'yes' ELSE 'no' END",
         "tagged": "CASE f.tagged WHEN 1 THEN 'yes' ELSE 'no' END",
         "orientation": "CASE WHEN f.width IS NULL THEN 'unknown' WHEN f.width>f.height*1.05 THEN 'landscape' "
                        "WHEN f.height>f.width*1.05 THEN 'portrait' ELSE 'square' END"}

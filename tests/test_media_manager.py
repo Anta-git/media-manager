@@ -467,6 +467,7 @@ class Problems(Base):
         con = db.connect()
         with con:
             con.execute("ALTER TABLE files DROP COLUMN problem")
+            con.execute("ALTER TABLE files DROP COLUMN favorite")
         db.init(); db.init()
         self.assertEqual(problems.view({})["total"], 0)
 
@@ -534,6 +535,16 @@ class Actions(Base):
             self.do(mover.move_to, [self.id["c"]], "nowhere")
         self.do(mover.undo, self.rows("SELECT id FROM batches WHERE status='applied'")[0][0])
         self.assertEqual(self.snapshot(self.dir), before)
+
+    def test_favorites_survive_rescans_and_moves(self):
+        server.favorite({"ids": [self.id["a"], self.id["b"]], "on": True})
+        server.favorite({"ids": [self.id["b"]], "on": False})
+        q = {"conditions": [{"field": "favorite", "op": "is", "value": "yes"}]}
+        self.assertEqual([f["id"] for f in server.files(q)["files"]], [self.id["a"]])
+        self.pic("a ünï.png", "blue")                        # edited, so the scan reads it again
+        self.do(scanner.scan, str(self.src))
+        self.do(mover.move_to, [self.id["a"]], str(self.out))
+        self.assertEqual([f["id"] for f in server.files(q)["files"]], [self.id["a"]])
 
     def test_delete_waits_for_moves(self):
         busy = server.Job("Moving files")

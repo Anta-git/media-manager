@@ -54,8 +54,10 @@ def connect():
 def init():
     with write_lock, connect() as con:
         con.executescript(SCHEMA)
-        if "problem" not in {r[1] for r in con.execute("PRAGMA table_info(files)")}:
-            con.execute("ALTER TABLE files ADD COLUMN problem TEXT")      # libraries made before this existed
+        have = {r[1] for r in con.execute("PRAGMA table_info(files)")}
+        for column, kind in (("problem", "TEXT"), ("favorite", "INTEGER DEFAULT 0")):
+            if column not in have:                       # libraries made before this existed
+                con.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
 
 
 def close():

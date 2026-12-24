@@ -56,7 +56,7 @@ def files(q):
     con = db.connect()
     total = con.execute(f"SELECT COUNT(*) FROM files f WHERE {where}", args).fetchone()[0]
     rows = con.execute(f"SELECT f.id,f.path,f.name,f.kind,f.size,f.width,f.height,f.duration,f.taken,f.date_source,f.source,"
-                       f"f.camera,f.gps,f.rating,f.character,f.category,f.category_score,f.taught,f.error,f.tagged FROM files f "
+                       f"f.camera,f.gps,f.rating,f.character,f.category,f.category_score,f.taught,f.error,f.tagged,f.favorite FROM files f "
                        f"WHERE {where} ORDER BY {SORTS.get(q.get('sort'), SORTS['newest'])} LIMIT 120 OFFSET ?",
                        (*args, max(0, int(q.get("offset", 0)))))
     return {"total": total, "files": [dict(r) for r in rows]}
@@ -101,6 +101,12 @@ def teach(q):
     with db.write_lock, db.connect() as con:
         con.executemany("UPDATE files SET taught=?,category=?,category_score=? WHERE id=?",
                         [(name, name, 1 if name else None, int(i)) for i in q["ids"]])
+    return {"ok": True}
+
+
+def favorite(q):
+    with db.write_lock, db.connect() as con:
+        con.executemany("UPDATE files SET favorite=? WHERE id=?", [(bool(q["on"]), int(i)) for i in q["ids"]])
     return {"ok": True}
 
 
@@ -189,7 +195,7 @@ API = {
     "problems": problems.view, "problem_count": problems.count,
     "recheck": lambda q: start("Check again", problems.recheck, list(q["ids"])),
     "remove_problems": lambda q: start("Removing unreadable files", problems.remove, list(q["ids"])), "browse": browse, "reveal": actions.reveal,
-    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename,
+    "open": actions.open_file, "open_with": actions.open_with, "copy": actions.copy, "delete_now": delete_now, "rename": rename, "favorite": favorite,
     "move_to": lambda q: start("Moving files", mover.move_to, list(q["ids"]), str(q["dest"]).strip().strip('"')),
     "delete_files": lambda q: start("Deleting files", actions.delete, list(q["ids"])),
 }
