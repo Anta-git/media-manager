@@ -25,6 +25,9 @@ Double-click `Start Media Manager.bat`, then work through the tabs:
 - Dates come from photo metadata, then the ID in Twitter and 4chan filenames, then video metadata, then the
   file's modified date. Filename dates are when the file was posted.
 - `data/` holds the index, move history and thumbnails. Deleting it loses the ability to undo.
+- The index is backed up to `data/backups/` on the first start of each day, keeping the last 3. To restore one, close the
+  app, delete `library.db`, `library.db-wal` and `library.db-shm` from `data/`, then copy the backup there as `library.db`.
+  Backups cover tags, categories, favorites and history, not the pictures themselves.
 - It uses ComfyUI's Python (`../ComfyUI/.venv`) without changing it. If you move either folder, edit `PY` in the
   .bat file. Any Python 3.11+ with torch, timm, safetensors, numpy and Pillow 11.3+ works. ffmpeg must be on PATH.
 - The AI is SmilingWolf's wd-eva02-large-tagger-v3 (Apache 2.0). Close ComfyUI while tagging to free graphics memory.

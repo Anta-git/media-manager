@@ -1,4 +1,4 @@
-import base64, http.client, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import base64, http.client, json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -8,7 +8,7 @@ os.environ["MEDIA_MANAGER_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
-from media_manager import actions, db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
+from media_manager import actions, backup, db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
 
 
 def tearDownModule():
@@ -574,6 +574,34 @@ class Browsing(Base):
                 server.save_search(bad)
         server.save_search({"name": "cats"})
         self.assertEqual([s["name"] for s in server.searches()], ["Zebra"])
+
+    def test_daily_backup(self):
+        self.pic("a.png")
+        self.do(scanner.scan, str(self.src))                 # still in the write-ahead log
+        folder = TMP / "data" / "backups"
+        folder.mkdir()
+        for d in ("2020-01-01", "2020-01-02", "2020-01-03"):
+            (folder / f"library-{d}.db").write_bytes(b"old")
+        (folder / "my own copy.db").write_bytes(b"mine")
+        made = backup.daily()
+        con = sqlite3.connect(made)
+        self.assertEqual(con.execute("SELECT name FROM files").fetchall(), [("a.png",)])
+        con.close()
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["library-2020-01-02.db", "library-2020-01-03.db", made.name, "my own copy.db"])
+        self.assertIsNone(backup.daily())
+
+    def test_failed_backup_keeps_the_old_ones(self):
+        db.close()
+        folder = TMP / "data" / "backups"
+        folder.mkdir()
+        (folder / "library-2020-01-01.db").write_bytes(b"old")
+        for f in (TMP / "data").glob("library.db*"):
+            f.unlink()
+        (TMP / "data" / "library.db").write_bytes(b"this is not a database" * 100)
+        with self.assertRaises(sqlite3.Error):
+            backup.daily()
+        self.assertEqual([p.name for p in folder.iterdir()], ["library-2020-01-01.db"])
+        (TMP / "data" / "library.db").unlink()
 
     def test_random_order_covers_everything_once(self):
         with db.connect() as con:

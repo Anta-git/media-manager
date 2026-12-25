@@ -1,8 +1,8 @@
 """Local web server. Listens on this PC only."""
-import json, mimetypes, os, re, secrets, shutil, subprocess, sys, threading, traceback, webbrowser
+import json, mimetypes, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-from . import actions, db, dupes, media, mover, problems, rules, scanner, tagger
+from . import actions, backup, db, dupes, media, mover, problems, rules, scanner, tagger
 
 PORT = int(os.environ.get("MEDIA_MANAGER_PORT", 8765))
 TOKEN = secrets.token_urlsafe(24)
@@ -342,6 +342,10 @@ def main():
         print(f"Port {PORT} is busy. Media Manager may already be running: http://127.0.0.1:{PORT}")
         webbrowser.open(f"http://127.0.0.1:{PORT}")
         return
+    try:
+        backup.daily()
+    except (OSError, sqlite3.Error) as e:
+        print(f"Could not back up the library: {e}")
     db.init()
     mover.recover()
     print(f"Media Manager is running at http://127.0.0.1:{PORT}\nKeep this window open. Press Ctrl+C to stop.")
