@@ -1,13 +1,15 @@
 """Work out where a file came from, and when, from its filename alone.
 
-Twitter and 4chan strip metadata, but their filenames encode a timestamp:
+Many sites strip metadata, but their filenames often encode a timestamp:
  - Twitter image names are base64url whose first 8 bytes are a "snowflake" ID.
  - Tweet IDs (used by many downloaders) are the same kind of ID in decimal.
- - 4chan names are Unix time in milliseconds (13 digits) or microseconds (16).
+ - Some sites use the Unix time in milliseconds (13 digits) or microseconds (16).
 """
 import base64, re, time
 from datetime import datetime
 
+# Every source the app can assign. Files with any other are identified again at startup.
+NAMES = ("Twitter", "Timestamped", "Pixiv", "Screenshot", "Camera", "Unknown")
 TWITTER_EPOCH_MS = 1288834974657
 _DUP = re.compile(r"(\s*\(\d+\)|\s*-\s*copy)+$", re.I)          # "name (1)", "name - Copy"
 _SIZE = re.compile(r"([_\-:](orig|large|medium|small|\d{3,4}x\d{3,4}))$", re.I)
@@ -34,7 +36,7 @@ def identify(name):
         digits = m[1]
         d = _date(int(digits) / (1 if len(digits) == 13 else 1000), 2003)
         if d:
-            return "4chan", d
+            return "Timestamped", d
 
     # Media keys: low sequence bits are almost always near zero, which rules
     # out ordinary 15-letter words that happen to be valid base64.

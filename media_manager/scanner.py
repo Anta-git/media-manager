@@ -95,3 +95,12 @@ def scan(root, job):
             job.errors += sum(1 for r in rows if r[-1])
     return (f"{len(seen):,} files found, {len(todo):,} new or changed, {job.errors:,} unreadable"
             + (f". {len(denied):,} folders could not be opened: {'; '.join(denied[:3])}" if denied else ""))
+
+
+def refresh_sources():
+    """Bring libraries scanned by an older version in line with today's source names."""
+    con = db.connect()
+    old = con.execute(f"SELECT id,name FROM files WHERE source NOT IN ({','.join('?' * len(sources.NAMES))})", sources.NAMES).fetchall()
+    with db.write_lock, con:
+        con.executemany("UPDATE files SET source=? WHERE id=?", [(sources.identify(r["name"])[0] or "Unknown", r["id"]) for r in old])
+    return len(old)

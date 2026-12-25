@@ -28,37 +28,48 @@ first one (desktop PC, `python tools/benchmark.py`). That is quick enough to kee
 **How is the parser tested?** Besides fixed cases, a test builds 300 random expressions alongside equivalent Python
 functions and checks that both select the same files.
 
+## Getting started
+
+Needs Windows, Python 3.11 or later, and [ffmpeg](https://ffmpeg.org) on PATH.
+
+    pip install -r requirements-ai.txt
+    python -m media_manager.server
+
+The app opens in your browser. Tagging needs a one-time 1.26 GB model download, offered on the **Set up** tab, and runs
+best on an NVIDIA graphics card. To use everything except the AI features, install `requirements.txt` instead.
+
+`Start Media Manager.bat` is a shortcut that borrows the Python environment of a [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
+folder next to this one, without changing it. To use a different Python, edit `PY` in that file.
+
 ## Using it
 
-Double-click `Start Media Manager.bat`, then work through the tabs:
-
 1. **Set up**: scan a folder, then run AI tagging. Both can be stopped and continued.
-2. **Library**: search, filter, and save searches you use often. Press `/` to search; **Search tips** lists the syntax. Click a picture to view it; right-click it, or select several, to open, copy,
-   rename, move or delete them. Press F while viewing to mark a favorite. Delete sends files to
-   the Recycle Bin. Click tags in the side list to narrow the results; counts follow the current filters. Select examples of a category, such as Memes, and press Teach. Teach at least
-   two categories (for example Memes and Art) with 5 or more examples each, then press Apply to all files.
+2. **Library**: search, filter, and save the searches you use often.
+   - Press `/` to search. **Search tips** lists the syntax, and the tag list narrows results with a click.
+   - Click a picture to view it. Right-click it, or select several, to open, copy, rename, move or delete them.
+   - Press `F` while viewing to mark a favorite.
+   - To sort by your own categories, such as Photos and Artwork, select 5 or more examples of each and press **Teach**.
+     Then press **Apply categories to all files**.
 3. **Duplicates**: find identical files, and the same picture at another size, format or quality. Review them, then
-   move the extras to the Recycle Bin. Small edits count as different pictures.
+   move the extras to the Recycle Bin.
 4. **Sort**: adjust the rules, make a preview, then move. Or choose **Everything into one folder** to gather files from
-   every scanned folder into one place.
-5. **Unreadable**: files that could not be opened, grouped by cause. Find them in Explorer, check them again, or
-   move them to the Recycle Bin.
+   every scanned folder.
+5. **Unreadable**: see files that could not be opened, grouped by cause, and check them again or remove them.
 6. **History**: undo any sort, and see which files were removed.
 
-## Good to know
+## Design notes
 
-- Nothing moves until you approve a preview. Files are never overwritten, and only
-  files you confirm are removed, to the Recycle Bin. Name clashes get ` (2)` added.
-- Moves to another drive are copied and checksum-verified before the original is removed.
-- Dates come from photo metadata, then the ID in Twitter and 4chan filenames, then video metadata, then the
-  file's modified date. Filename dates are when the file was posted.
-- `data/` holds the index, move history and thumbnails. Deleting it loses the ability to undo.
-- The index is backed up to `data/backups/` on the first start of each day, keeping the last 3. To restore one, close the
-  app, delete `library.db`, `library.db-wal` and `library.db-shm` from `data/`, then copy the backup there as `library.db`.
-  Backups cover tags, categories, favorites and history, not the pictures themselves.
-- It uses ComfyUI's Python (`../ComfyUI/.venv`) without changing it. If you move either folder, edit `PY` in the
-  .bat file. Any Python 3.11+ works after `pip install -r requirements-ai.txt`. ffmpeg must be on PATH.
-- The AI is SmilingWolf's wd-eva02-large-tagger-v3 (Apache 2.0). Close ComfyUI while tagging to free graphics memory.
+- **Nothing moves without approval.** Files are never overwritten, name clashes get ` (2)` added, and deleted files go to
+  the Recycle Bin.
+- **Moves between drives** are copied and checksum-verified before the original is removed.
+- **Dates** come from photo metadata, then timestamps encoded in filenames, then video metadata, then the file's modified
+  date. Many websites strip metadata but leave the upload time in the filename.
+- **Private data stays local.** `data/` holds the index, move history and thumbnails, and is never committed.
+- **Daily backups** of the index go to `data/backups/`, keeping the last 3. To restore one, close the app, delete
+  `library.db`, `library.db-wal` and `library.db-shm` from `data/`, then copy the backup there as `library.db`. Backups
+  cover tags, categories, favorites and history, not the pictures themselves.
+- **The AI model** is [wd-eva02-large-tagger-v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) by SmilingWolf
+  (Apache 2.0).
 
 ## Tests
 

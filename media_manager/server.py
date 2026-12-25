@@ -354,6 +354,7 @@ def main():
     except (OSError, sqlite3.Error) as e:
         print(f"Could not back up the library: {e}")
     db.init()
+    scanner.refresh_sources()
     mover.recover()
     print(f"Media Manager is running at http://127.0.0.1:{PORT}\nKeep this window open. Press Ctrl+C to stop.")
     if "--no-browser" not in sys.argv:

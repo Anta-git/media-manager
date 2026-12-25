@@ -22,8 +22,8 @@ def twitter_name(when):
 
 
 class FakeModel:
-    """Red pictures are memes, blue ones explicit art of a character."""
-    names = ["general", "sensitive", "questionable", "explicit", "meme", "1girl", "some/one:x"]
+    """Red pictures are memes, blue ones mature art of a character."""
+    names = ["general", "sensitive", "questionable", "explicit", "meme", "scenery", "some/one:x"]
     cat = np.array([9, 9, 9, 9, 0, 0, 4])
 
     def __call__(self, x):
@@ -80,7 +80,7 @@ class Names(unittest.TestCase):
         for name in (f"{t}.jpg", f"{t}.jpg_large", f"{t} (1).png", f"{t}-orig.jpg", f"{t}_large.jpg", f"{tweet}_1.jpg", f"user-{tweet}.mp4"):
             self.assertEqual(sources.identify(name), ("Twitter", when), name)
         for name in (f"{ms}.jpg", f"{ms}000.webm", f"{ms}s.jpg", f"{ms} - Copy.png"):
-            self.assertEqual(sources.identify(name), ("4chan", when), name)
+            self.assertEqual(sources.identify(name), ("Timestamped", when), name)
 
     def test_real_twitter_key(self):
         # A media key in the form Twitter really issues: early 2020.
@@ -135,6 +135,19 @@ class Scan(Base):
         self.assertEqual(len(media.frames(str(v), "video", r["duration"])), 4)
         media.thumbnail(str(v), "video", 4, self.dir / "t.jpg")
         self.assertTrue((self.dir / "t.jpg").exists())
+
+
+class OldLibraries(Base):
+    def test_retired_source_names_are_replaced(self):
+        for name in ("1577836800000.png", "holiday.png", "12345678_p0.png"):
+            self.pic(name)
+        self.do(scanner.scan, str(self.src))
+        with db.connect() as con:
+            con.execute("UPDATE files SET source='Old name' WHERE source<>'Pixiv'")
+        self.assertEqual(scanner.refresh_sources(), 2)
+        self.assertEqual({r["name"]: r["source"] for r in self.rows()},
+                         {"1577836800000.png": "Timestamped", "holiday.png": "Unknown", "12345678_p0.png": "Pixiv"})
+        self.assertEqual(scanner.refresh_sources(), 0)
 
 
 class Rules(Base):
@@ -297,7 +310,7 @@ class Tagging(Base):
         server.teach({"ids": [r[f"a{i}.png"]["id"] for i in range(5)], "category": "Art"})
         self.do(tagger.learn)
         meme = {"field": "tag", "op": "is", "value": "meme"}
-        self.assertEqual(server.tag_counts({}), [["1girl", 12], ["meme", 12], ["some/one:x", 12]])
+        self.assertEqual(server.tag_counts({}), [["meme", 12], ["scenery", 12], ["some/one:x", 12]])
         self.assertEqual(server.tag_counts({"conditions": [meme]}), [["meme", 12]])
         with db.connect() as con:
             con.execute("UPDATE files SET missing=1 WHERE name='m0.png'")
@@ -308,7 +321,7 @@ class Tagging(Base):
         self.assertTrue(all(c == ("Memes" if n[0] == "m" else "Art") for n, c in cats.items()), cats)
         self.plan(rules.DEFAULT_RULES)
         self.assertEqual({str(Path(x["dst"]).parent.parent.relative_to(self.out)) for x in self.rows("SELECT dst FROM moves")},
-                         {"Memes", os.path.join("Art NSFW", "someonex")})
+                         {"Memes", os.path.join("Art Mature", "someonex")})
 
 
 class Dupes(Base):

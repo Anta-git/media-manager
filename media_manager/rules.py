@@ -13,10 +13,12 @@ DEFAULT_RULES = [
                     {"field": "category", "op": "is not", "value": "art"}]},
     {"name": "Realistic", "folder": "Realistic/{rating}/{year}",
      "conditions": [{"field": "tag", "op": "is", "value": "realistic, photorealistic"}]},
-    {"name": "NSFW art", "folder": "Art NSFW/{character}/{year}",
+    {"name": "Mature art", "folder": "Art Mature/{character}/{year}",
      "conditions": [{"field": "rating", "op": "is", "value": "explicit, questionable"}]},
-    {"name": "SFW art", "folder": "Art SFW/{character}/{year}",
-     "conditions": [{"field": "tag", "op": "is", "value": "1girl, 1boy, 2girls, multiple_girls, solo, no_humans, scenery"}]},
+    {"name": "Art", "folder": "Art/{character}/{year}",
+     "conditions": [{"field": "tag", "op": "is", 
+                     "value": "solo, no_humans, scenery, long_hair, short_hair, looking_at_viewer, smile, open_mouth, monochrome, "
+                              "simple_background, white_background, multiple_boys, holding, hat, comic"}]},
 ]
 TEXT = {"kind": "f.kind", "source": "f.source", "rating": "COALESCE(f.rating,'none')", "ext": "f.ext",
         "category": "COALESCE(f.category,'none')", "character": "COALESCE(f.character,'none')",
