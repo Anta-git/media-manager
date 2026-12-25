@@ -3,11 +3,29 @@
 A local-first app for browsing, searching, de-duplicating and organizing very large image and video collections. It
 tags files with a vision model on your own graphics card, so nothing is uploaded.
 
+![The Library, showing results for the search (mountain or ocean) -building width>=1600](docs/search.png)
+
 - **Search language**: `(cat or dog) -type:video width>=1920 year:2023`, parsed into parameterized SQL.
 - **Find similar**: ranks the whole library by what the AI saw in a picture, optionally within a search.
 - **Teach by example**: mark a few pictures as a category and the rest are sorted to match.
 - **Duplicate finder**: matches the same picture across sizes, formats and quality, but treats small edits as different.
 - **Safe file handling**: every move is previewed, journaled and undoable, and interrupted moves are recovered.
+
+## Screenshots
+
+**Find similar** ranks the library by likeness to one picture:
+
+![Pictures ordered by similarity to a sunset over a lake](docs/similar.png)
+
+**The viewer** shows file details and the tags the AI found:
+
+![A night landscape with its details, tags and file actions](docs/view.png)
+
+**Duplicates** are matched across sizes and formats, keeping the best copy:
+
+![The same picture as a large JPEG marked Keep and a small WebP marked Remove](docs/duplicates.png)
+
+The pictures shown are computer-generated samples, tagged by the real model.
 
 ## How it works
 
