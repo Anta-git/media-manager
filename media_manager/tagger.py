@@ -6,7 +6,7 @@ fetches the model once, when the user asks for it.
 import csv, hashlib, json, queue, threading, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-from . import db, media
+from . import db, media, similar
 
 REPO = "SmilingWolf/wd-eva02-large-tagger-v3"
 REVISION = "b25b82a03f7282e41aa2f257a52c7583b710bd1c"
@@ -157,6 +157,7 @@ def run(job, model_factory=Model):
                 if x is None:
                     con.execute("UPDATE files SET error=?,problem=NULL WHERE id=?", (err, fid))
                     job.errors += 1
+        similar.reset()
         job.done += len(group)
 
     pool = ThreadPoolExecutor(10)
@@ -210,7 +211,7 @@ def learn(job):
         return p / p.sum(1, keepdims=True)
     for _ in range(500):
         W -= step * (Z.T @ ((soft(Z @ W) - Y) * weight) + 0.001 * W)
-    n, cur = 0, con.execute("SELECT id,embedding FROM files WHERE taught IS NULL AND embedding IS NOT NULL")
+    cur = con.execute("SELECT id,embedding FROM files WHERE taught IS NULL AND embedding IS NOT NULL")
     updates = []
     while chunk := cur.fetchmany(5000):
         E = np.stack([vec(r["embedding"]) for r in chunk])

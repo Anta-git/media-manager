@@ -1,4 +1,4 @@
-import base64, http.client, json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest
+import base64, http.client, json, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -8,7 +8,7 @@ os.environ["MEDIA_MANAGER_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 from PIL import Image, ImageDraw
-from media_manager import actions, backup, db, dupes, media, mover, problems, rules, scanner, server, sources, tagger
+from media_manager import actions, backup, db, dupes, media, mover, problems, query, rules, scanner, server, similar, sources, tagger
 
 
 def tearDownModule():
@@ -41,6 +41,7 @@ class Base(unittest.TestCase):
         db.close()
         shutil.rmtree(TMP / "data", ignore_errors=True)
         db.init()
+        similar.reset()
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.src, self.out = self.dir / "in", self.dir / "out"
         self.src.mkdir()
@@ -613,6 +614,109 @@ class Browsing(Base):
         self.assertEqual(a, order(1))
         self.assertNotEqual(a, b)
         self.assertNotEqual(a, sorted(a))
+
+
+class Search(Base):
+    def setUp(self):
+        super().setUp()
+        rng = random.Random(4)
+        self.files = [{"id": i, "tags": {t for t in ("cat", "dog", "miku_(vocaloid)", "re:zero") if rng.random() < .4},
+                       "width": rng.choice([None, 500, 1920, 4000]), "year": rng.choice([2019, 2023]),
+                       "kind": rng.choice(["image", "video"])} for i in range(1, 121)]
+        with db.connect() as con:
+            con.executemany("INSERT INTO tags(name) VALUES(?)", [("cat",), ("dog",), ("miku_(vocaloid)",), ("re:zero",)])
+            for f in self.files:
+                con.execute("INSERT INTO files(id,path,name,kind,width,taken) VALUES(?,?,?,?,?,?)",
+                            (f["id"], f"C:/x/{f['id']}.png", f"{f['id']}.png", f["kind"], f["width"], f"{f['year']}-05-01"))
+                con.executemany("INSERT INTO file_tags SELECT ?,id,0.9 FROM tags WHERE name=?", [(f["id"], t) for t in f["tags"]])
+
+    def found(self, text):
+        sql, args = query.compile(text)
+        return {r[0] for r in db.connect().execute(f"SELECT f.id FROM files f WHERE {sql}", args)}
+
+    def matching(self, test):
+        return {f["id"] for f in self.files if test(f)}
+
+    def test_operators_and_precedence(self):
+        for text, test in {
+            "cat dog": lambda f: {"cat", "dog"} <= f["tags"],
+            "cat or dog type:video": lambda f: "cat" in f["tags"] or ("dog" in f["tags"] and f["kind"] == "video"),
+            "(cat OR dog) AND type=video": lambda f: f["tags"] & {"cat", "dog"} and f["kind"] == "video",
+            "-(cat or dog)": lambda f: not f["tags"] & {"cat", "dog"},
+            "not not cat": lambda f: "cat" in f["tags"],
+            "(miku_(vocaloid))": lambda f: "miku_(vocaloid)" in f["tags"],
+            '"Miku (vocaloid)" re:zero': lambda f: {"miku_(vocaloid)", "re:zero"} <= f["tags"],
+            "width>1920": lambda f: (f["width"] or 0) > 1920,
+            "width<1920": lambda f: f["width"] == 500,
+            "-width>=1920": lambda f: f["width"] in (None, 500),
+            "year!=2023 name:1": lambda f: f["year"] != 2023 and "1" in str(f["id"]),
+            "type:video,image": lambda f: True,
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(self.found(text), self.matching(test))
+
+    def test_random_searches_agree_with_plain_python(self):
+        """Build random expressions next to an equivalent Python test, and compare what each one finds."""
+        rng = random.Random(11)
+        leaves = [("cat", lambda f: "cat" in f["tags"]), ("dog", lambda f: "dog" in f["tags"]),
+                  ("miku_(vocaloid)", lambda f: "miku_(vocaloid)" in f["tags"]), ("type:video", lambda f: f["kind"] == "video"),
+                  ("width>=1920", lambda f: (f["width"] or 0) >= 1920), ("year:2019", lambda f: f["year"] == 2019)]
+
+        def build(depth):
+            pick = rng.randrange(4) if depth else 3
+            if pick == 3:
+                return rng.choice(leaves)
+            (a, x), (b, y) = build(depth - 1), build(depth - 1)
+            if pick == 0:
+                return rng.choice(["-({})", "not ({})"]).format(a), lambda f: not x(f)
+            if pick == 1:
+                return f"({a} or {b})", lambda f: x(f) or y(f)
+            return rng.choice(["({} {})", "({} and {})"]).format(a, b), lambda f: x(f) and y(f)
+        for _ in range(300):
+            text, test = build(4)
+            self.assertEqual(self.found(text), self.matching(test), text)
+
+    def test_mistakes_are_explained(self):
+        for text, message in {"(cat": "The ( at character 1", "cat)": "Unexpected ) at character 4", '"cat': "quote at character 1", "cat or": "at the end",
+                              "": "at the end", "()": "at character 2", "widht>5": "Unknown field: widht", "width>big": "needs a number",
+                              "year:": "needs a value", "cat " * 300: "too long", "(" * 199: "missing"}.items():
+            with self.subTest(text[:20]), self.assertRaises(ValueError) as e:
+                query.compile(text)
+            self.assertIn(message, str(e.exception))
+        self.assertEqual(self.found('''"x'); DROP TABLE files; --"'''), set())
+        self.assertEqual(len(self.rows()), 120)
+
+    def test_works_as_a_filter_everywhere(self):
+        cond = [{"field": "query", "op": "is", "value": "cat or dog"}]
+        want = self.matching(lambda f: f["tags"] & {"cat", "dog"})
+        self.assertEqual({f["id"] for f in server.files({"conditions": cond})["files"]}, want)
+        self.assertEqual(dict(server.tag_counts({"conditions": cond}))["cat"], len(self.matching(lambda f: "cat" in f["tags"])))
+        self.assertEqual(server.save_search({"name": "pets", "conditions": cond})[0]["conditions"], cond)
+
+    def embed(self, vectors):
+        with db.connect() as con:
+            con.executemany("UPDATE files SET tagged=1,embedding=? WHERE id=?",
+                            [((v / np.linalg.norm(v)).astype(np.float16).tobytes(), i) for i, v in vectors.items()])
+        similar.reset()
+
+    def test_similar_files_nearest_first(self):
+        rng = np.random.default_rng(1)
+        v = {f["id"]: rng.normal(size=32) for f in self.files if f["id"] != 50}      # 50 was never tagged
+        self.embed(v)
+        unit = {i: x / np.linalg.norm(x) for i, x in v.items()}
+        want = sorted((i for i in v if i != 7), key=lambda i: -unit[i] @ unit[7])
+        r = server.files({"similar": 7})
+        self.assertEqual((r["total"], [f["id"] for f in r["files"]][:20]), (118, want[:20]))
+        self.assertAlmostEqual(r["files"][0]["score"], float(unit[want[0]] @ unit[7]), places=2)
+        cats = self.matching(lambda f: "cat" in f["tags"])
+        r = server.files({"similar": 7, "conditions": [{"field": "tag", "op": "is", "value": "cat"}]})
+        self.assertEqual([f["id"] for f in r["files"]], [i for i in want if i in cats])
+        self.assertEqual(server.files({"similar": 7, "offset": 500})["files"], [])
+        with self.assertRaisesRegex(ValueError, "has not looked"):
+            server.files({"similar": 50})
+        v[want[-1]] = v[7]                                    # retagged: the furthest is now identical
+        self.embed(v)
+        self.assertEqual(server.files({"similar": 7})["files"][0]["id"], want[-1])
 
 
 class Web(Base):

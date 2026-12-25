@@ -36,45 +36,48 @@ def compile_conditions(conditions):
     """Turn conditions (all must hold) into a parameterised SQL expression."""
     sql, args = ["f.missing=0"], []
     for c in conditions:
-        field, op, raw = c.get("field"), c.get("op"), str(c.get("value", "")).strip()
-        if op not in OPS:
-            raise ValueError(f"Unknown comparison: {op}")
-        vals = [v.strip().lower() for v in raw.split(",") if v.strip()]
-        if not vals:
-            raise ValueError(f"'{field}' needs a value")
-        marks = ",".join("?" * len(vals))
-        if field == "tag":
-            vals = [v.replace(" ", "_") for v in vals]
-            if op in ("at least", "at most"):
-                raise ValueError(f"'{op}' does not work with tags")
-            test = f"t.name IN ({marks})" if op != "contains" else "(" + " OR ".join(["instr(t.name,?)>0"] * len(vals)) + ")"
-            sql.append(("NOT " if op == "is not" else "") + "EXISTS(SELECT 1 FROM file_tags ft JOIN tags t ON t.id=ft.tag_id "
-                       f"WHERE ft.file_id=f.id AND {test})")
-        elif field in NUMBER:
-            try:
-                vals = [float(v) for v in vals]
-            except ValueError:
-                raise ValueError(f"'{field}' needs a number")
-            e = NUMBER[field]
-            if op == "contains":
-                raise ValueError(f"'contains' does not work with {field}")
-            if op in ("at least", "at most"):
-                sql.append(f"{e}{'>=' if op == 'at least' else '<='}?")
-                vals = vals[:1]
-            else:
-                sql.append(f"{e} {'NOT IN' if op == 'is not' else 'IN'} ({marks})")
-        elif field in TEXT:
-            e = f"lower({TEXT[field]})"
-            if op in ("at least", "at most"):
-                raise ValueError(f"'{op}' does not work with {field}")
-            if op == "contains":
-                sql.append("(" + " OR ".join([f"instr({e},?)>0"] * len(vals)) + ")")
-            else:
-                sql.append(f"{e} {'NOT IN' if op == 'is not' else 'IN'} ({marks})")
-        else:
-            raise ValueError(f"Unknown field: {field}")
-        args += vals
+        part, values = compile_one(c)
+        sql.append(part)
+        args += values
     return " AND ".join(sql), args
+
+
+def compile_one(c):
+    field, op, raw = c.get("field"), c.get("op"), str(c.get("value", "")).strip()
+    if op not in OPS:
+        raise ValueError(f"Unknown comparison: {op}")
+    if field == "query":
+        from . import query              # it builds on this module
+        return query.compile(raw)
+    vals = [v.strip().lower() for v in raw.split(",") if v.strip()]
+    if not vals:
+        raise ValueError(f"'{field}' needs a value")
+    marks = ",".join("?" * len(vals))
+    if field == "tag":
+        vals = [v.replace(" ", "_") for v in vals]
+        if op in ("at least", "at most"):
+            raise ValueError(f"'{op}' does not work with tags")
+        test = f"t.name IN ({marks})" if op != "contains" else "(" + " OR ".join(["instr(t.name,?)>0"] * len(vals)) + ")"
+        return ("NOT " if op == "is not" else "") + ("EXISTS(SELECT 1 FROM file_tags ft JOIN tags t ON t.id=ft.tag_id "
+                                                     f"WHERE ft.file_id=f.id AND {test})"), vals
+    if field in NUMBER:
+        try:
+            vals = [float(v) for v in vals]
+        except ValueError:
+            raise ValueError(f"'{field}' needs a number")
+        if op == "contains":
+            raise ValueError(f"'contains' does not work with {field}")
+        if op in ("at least", "at most"):
+            return f"{NUMBER[field]}{'>=' if op == 'at least' else '<='}?", vals[:1]
+        return f"{NUMBER[field]} {'NOT IN' if op == 'is not' else 'IN'} ({marks})", vals
+    if field in TEXT:
+        e = f"lower({TEXT[field]})"
+        if op in ("at least", "at most"):
+            raise ValueError(f"'{op}' does not work with {field}")
+        if op == "contains":
+            return "(" + " OR ".join([f"instr({e},?)>0"] * len(vals)) + ")", vals
+        return f"{e} {'NOT IN' if op == 'is not' else 'IN'} ({marks})", vals
+    raise ValueError(f"Unknown field: {field}")
 
 
 _RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)

@@ -1,0 +1,5 @@
+# Only needed to tag files. Install the torch build that matches your graphics card first.
+-r requirements.txt
+torch
+timm
+safetensors

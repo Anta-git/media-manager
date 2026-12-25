@@ -1,8 +1,8 @@
 """Local web server. Listens on this PC only."""
 import json, mimetypes, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
-from . import actions, backup, db, dupes, media, mover, problems, rules, scanner, tagger
+from urllib.parse import urlparse
+from . import actions, backup, db, dupes, media, mover, problems, rules, scanner, similar, tagger
 
 PORT = int(os.environ.get("MEDIA_MANAGER_PORT", 8765))
 TOKEN = secrets.token_urlsafe(24)
@@ -52,16 +52,23 @@ SORTS = {"newest": "f.taken DESC,f.id", "oldest": "f.taken,f.id", "largest": "f.
          # Multiplying by a large seed modulo a prime scatters IDs, yet pages stay consistent for that seed.
          "random": "(f.id*{seed})%2147483647,f.id"}
 
+PAGE = 120
+COLUMNS = ("f.id,f.path,f.name,f.kind,f.size,f.width,f.height,f.duration,f.taken,f.date_source,f.source,"
+           "f.camera,f.gps,f.rating,f.character,f.category,f.category_score,f.taught,f.error,f.tagged,f.favorite")
+
 
 def files(q):
     where, args = rules.compile_conditions(q.get("conditions", []))
     con = db.connect()
+    offset = max(0, int(q.get("offset", 0)))
+    if q.get("similar"):
+        ids, scores = similar.rank(int(q["similar"]), (r[0] for r in con.execute(f"SELECT f.id FROM files f WHERE {where} AND f.tagged=1", args)))
+        page = dict(zip(ids[offset:offset + PAGE].tolist(), scores[offset:offset + PAGE].tolist()))
+        rows = {r["id"]: r for r in con.execute(f"SELECT {COLUMNS} FROM files f WHERE f.id IN ({','.join('?' * len(page))})", list(page))}
+        return {"total": len(ids), "files": [{**dict(rows[i]), "score": s} for i, s in page.items() if i in rows]}
     order = SORTS.get(q.get("sort"), SORTS["newest"]).format(seed=10 ** 8 + int(q.get("seed", 0)) % 10 ** 9)
     total = con.execute(f"SELECT COUNT(*) FROM files f WHERE {where}", args).fetchone()[0]
-    rows = con.execute(f"SELECT f.id,f.path,f.name,f.kind,f.size,f.width,f.height,f.duration,f.taken,f.date_source,f.source,"
-                       f"f.camera,f.gps,f.rating,f.character,f.category,f.category_score,f.taught,f.error,f.tagged,f.favorite FROM files f "
-                       f"WHERE {where} ORDER BY {order} LIMIT 120 OFFSET ?",
-                       (*args, max(0, int(q.get("offset", 0)))))
+    rows = con.execute(f"SELECT {COLUMNS} FROM files f WHERE {where} ORDER BY {order} LIMIT {PAGE} OFFSET ?", (*args, offset))
     return {"total": total, "files": [dict(r) for r in rows]}
 
 
